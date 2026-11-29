@@ -151,10 +151,12 @@ $configHome = Get-ConfigHome
 $agentTokens = @{
     claude = @{ executor = '`mcp__executor__*`';         browse = '`mcp__browse__*`' }
     agy    = @{ executor = '`executor` MCP server';      browse = '`browse` MCP' }
+    kiro   = @{ executor = '`executor` MCP server';      browse = '`browse` MCP' }
 }
 $agentOutputs = @(
     @{ Harness = 'claude'; Path = (Join-Path $repo 'claude' 'CLAUDE.md') }
     @{ Harness = 'agy';    Path = (Join-Path $repo 'agy' 'AGENTS.md') }
+    @{ Harness = 'kiro';   Path = (Join-Path $repo 'kiro' 'AGENTS.md') }
 )
 
 function Render-AgentInstructions($harness) {
@@ -606,7 +608,24 @@ function Enable-GitSymlinks {
 # the agent has the user's sign-ins. The binary lands in ~/.local/bin and updates itself;
 # adding the extension and pairing it (browse pair) is a one-time step by hand. Windows only.
 $browseExe = Join-Path $HOME '.local' 'bin' 'browse.exe'
-
+# Kiro CLI (kiro-cli): the fourth agent. Orca launches it with `--agent kiro`, so the global
+# `kiro` agent in ~/.kiro/agents/kiro.json carries the house tools. On Windows the binary sits
+# in %LOCALAPPDATA%\Kiro-Cli; elsewhere it is on PATH. Kiro reads a single home (~/.kiro),
+# relocatable with KIRO_HOME, which -DryRun and the installer use to test against a temp HOME.
+$kiroExe = if ($IsWindows) { Join-Path $env:LOCALAPPDATA 'Kiro-Cli' 'kiro-cli.exe' } else { 'kiro-cli' }
+function Get-KiroCmd {
+    if ($IsWindows) { if (Test-Path $kiroExe) { return $kiroExe } }
+    $cmd = Get-Command 'kiro-cli' -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    return $null
+}
+# ~/.kiro root (or $KIRO_HOME when set, for tests against a temp HOME). Kiro ignores a relative
+# path or $HOME itself and falls back to ~/.kiro, so only an absolute value is honored.
+function Get-KiroHome {
+    $k = $env:KIRO_HOME
+    if ($k -and [System.IO.Path]::IsPathRooted($k)) { return $k }
+    return (Join-Path $HOME '.kiro')
+}
 # Orca plugins kept here, one folder each under orca/ (today the Astro theme for the app and the
 # terminal), then the ones in $orcaCatalogPlugins from the official catalog. Orca copies a folder in on install, so after
 # editing one, rerun this to update the installed copy. A changed folder gets a new fingerprint
@@ -1080,6 +1099,140 @@ function Install-AgyExtras($repo) {
     Enable-GitSymlinks
 }
 
+# Kiro CLI (kiro-cli): the fourth agent. Orca launches it with `--agent kiro`, and Kiro cannot
+# take --model from Orca, so the global default model (Claude Sonnet 5.5) and the global MCP set
+# are what the `kiro` agent runs. Everything lives under one home (~/.kiro, or $KIRO_HOME):
+#   settings/mcp.json     the house MCP servers; the `kiro` agent has includeMcpJson:true, so it
+#                         inherits them. Written directly as JSON (a plain config file, unlike
+#                         Codex's config.toml machine state), and pruned to the house set.
+#   agents/kiro.json      the agent Orca launches. Created by `kiro-cli agent create` so its
+#                         schema and upgrade fingerprint are Kiro's own; the installer only keeps
+#                         model:null (use the default) and includeMcpJson:true.
+#   steering/AGENTS.md    the generated instructions, symlinked (always included for the agent).
+#   skills/<name>         the shared skills, symlinked; the agent loads them by default.
+#   settings/cli.json     chat.defaultModel = claude-sonnet-5.5 and a low (collapsed) chat
+#                         verbosity, set with `kiro-cli settings`.
+
+# The mcp.json plan against the house set, same shape as the agy/Codex dry-run: what the sync
+# would add (+), replace (~) or remove (-), plus the merged file text. Only the mcpServers
+# entries are managed: every other top-level key the file carries is kept, and the existing
+# mcpServers (order and any extra fields on a house server) merged with the house set. A file
+# that does not parse is reported as Corrupt so the caller stops without overwriting it.
+function Get-KiroMcpPlan {
+    $target = Join-Path (Get-KiroHome) 'settings' 'mcp.json'
+    $browse = if ($IsWindows) { $browseExe } else { 'browse' }
+    $want = [ordered]@{
+        executor         = [ordered]@{ url = $executorUrl }
+        browse           = [ordered]@{ command = $browse; args = @('mcp'); env = [ordered]@{} }
+        'notebooklm-mcp' = [ordered]@{ command = 'uvx'; args = @('--from', 'notebooklm-mcp-cli', 'notebooklm-mcp'); env = [ordered]@{}; disabled = $true }
+    }
+    # Read the file as an ordered PSCustomObject so other top-level keys and the server order
+    # survive the round-trip. A non-empty file that fails to parse is corrupt: don't touch it.
+    $root = [ordered]@{}
+    $cur = [ordered]@{}
+    if (Test-Path $target) {
+        $raw = Get-Content $target -Raw
+        if ($raw -and $raw.Trim()) {
+            try { $parsed = $raw | ConvertFrom-Json -ErrorAction Stop }
+            catch { return @{ Target = $target; Corrupt = $true; Error = $_.Exception.Message } }
+            foreach ($p in $parsed.PSObject.Properties) {
+                if ($p.Name -eq 'mcpServers') {
+                    if ($p.Value) { foreach ($s in $p.Value.PSObject.Properties) { $cur[$s.Name] = $s.Value } }
+                } else {
+                    $root[$p.Name] = $p.Value
+                }
+            }
+        }
+    }
+    $changes = @()
+    $norm = { param($o) ($o | ConvertTo-Json -Depth 8 -Compress) }
+    # Merge: house servers are set to the house definition; non-house servers are pruned; the
+    # order is the existing servers first (house ones updated in place), then any new house server.
+    $merged = [ordered]@{}
+    foreach ($name in $cur.Keys) {
+        if ($name -in $houseMcp) {
+            $merged[$name] = $want[$name]
+            if ((& $norm $cur[$name]) -ne (& $norm $want[$name])) { $changes += @{ Op = '~'; What = $name } }
+        } else {
+            $changes += @{ Op = '-'; What = $name }
+        }
+    }
+    foreach ($name in $want.Keys) {
+        if (-not $merged.Contains($name)) { $merged[$name] = $want[$name]; $changes += @{ Op = '+'; What = $name } }
+    }
+    $root['mcpServers'] = $merged
+    $text = ($root | ConvertTo-Json -Depth 8) + "`n"
+    return @{ Target = $target; Text = $text; Changes = $changes; Exists = (Test-Path $target); Corrupt = $false }
+}
+
+# Keeps the `kiro` agent on the house defaults: model null (so it uses the global default,
+# Claude Sonnet 5.5) and includeMcpJson true (so it inherits settings/mcp.json). Creates it
+# with the CLI when missing, so its schema and upgrade fingerprint come from Kiro, not from us.
+function Sync-KiroAgent($kiro) {
+    $agentPath = Join-Path (Get-KiroHome) 'agents' 'kiro.json'
+    if (-not (Test-Path $agentPath)) {
+        & $kiro agent create kiro *> $null   # opens an editor afterwards (harmless "program not found"); the file is written
+    }
+    if (-not (Test-Path $agentPath)) { Write-Fail "could not create the kiro agent"; return }
+    # Parse as a PSCustomObject (not -AsHashtable) so the key order Kiro wrote is kept on the
+    # round-trip; only model and includeMcpJson are touched.
+    $agent = Get-Content $agentPath -Raw | ConvertFrom-Json
+    $dirty = $false
+    if ($null -ne $agent.model)     { $agent.model = $null; $dirty = $true }            # uses the global default (Claude Sonnet 5.5)
+    if (-not $agent.includeMcpJson) { $agent.includeMcpJson = $true; $dirty = $true }   # inherits settings/mcp.json
+    if ($dirty) {
+        [System.IO.File]::WriteAllText($agentPath, (($agent | ConvertTo-Json -Depth 10) + "`n"), [System.Text.UTF8Encoding]::new($false))
+        Write-Ok "kiro agent $($c.Dim)model=default (Claude Sonnet 5.5), inherits the house MCPs$($c.Reset)"
+    } else {
+        Write-Ok "kiro agent $($c.Dim)already on the house defaults$($c.Reset)"
+    }
+}
+
+function Install-KiroExtras($repo) {
+    Write-Section "Kiro CLI $($c.Dim)MCP servers, agent and default model$($c.Reset)"
+    $kiro = Get-KiroCmd
+    if (-not $kiro) {
+        Write-Warn "kiro-cli not found, skipping the MCPs, agent and default model"
+        return
+    }
+    Install-Browse
+
+    # settings/mcp.json: merge the house set into the file, prune non-house servers, keep every
+    # other top-level key. A file that does not parse is left untouched with a clear error.
+    $plan = Get-KiroMcpPlan
+    $shown = Format-Path $plan.Target
+    if ($plan.Corrupt) {
+        Write-Fail "$shown $($c.Dim)is not valid JSON ($($plan.Error)); left untouched, fix it and re-run$($c.Reset)"
+    } elseif ($plan.Changes.Count -eq 0) {
+        Write-Ok "$shown $($c.Dim)already on the house set$($c.Reset)"
+    } else {
+        $dir = Split-Path $plan.Target
+        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+        [System.IO.File]::WriteAllText($plan.Target, $plan.Text, [System.Text.UTF8Encoding]::new($false))
+        $added = @($plan.Changes | Where-Object { $_.Op -ne '-' } | ForEach-Object { $_.What })
+        $removed = @($plan.Changes | Where-Object { $_.Op -eq '-' } | ForEach-Object { $_.What })
+        $msg = @(); if ($added) { $msg += "executor/browse/notebooklm-mcp" }; if ($removed) { $msg += "pruned $($removed -join ', ')" }
+        Write-Ok "$shown $($c.Dim)$($msg -join '; ')$($c.Reset)"
+        Write-Note "executor needs /mcp to authorize; notebooklm-mcp is added disabled"
+    }
+
+    # The agent Orca launches (--agent kiro): default model (Claude Sonnet 5.5), inherits the MCPs.
+    Sync-KiroAgent $kiro
+
+    # Default model: Claude Sonnet 5.5. Orca cannot pass --model, so this is the model the kiro
+    # agent uses. Low (collapsed) chat verbosity in both UIs keeps Kiro from narrating each step.
+    & $kiro settings chat.defaultModel claude-sonnet-5.5 *> $null
+    if ($LASTEXITCODE -eq 0) { Write-Ok "default model $($c.Dim)claude-sonnet-5.5$($c.Reset)" }
+    else { Write-Fail "could not set the default model to claude-sonnet-5.5" }
+    $verbOk = $true
+    foreach ($key in 'chat.verbosity.tui', 'chat.verbosity.lite') {
+        & $kiro settings $key '{"preset":"collapsed"}' *> $null
+        if ($LASTEXITCODE -ne 0) { $verbOk = $false }
+    }
+    if ($verbOk) { Write-Ok "verbosity $($c.Dim)collapsed (tui and lite)$($c.Reset)" }
+    else { Write-Fail "could not set the chat verbosity" }
+}
+
 # --- Component catalog -------------------------------------------------------
 # Each component owns its target paths per OS and the tools it expects to find.
 # $PROFILE resolves the PowerShell profile directory on every OS (Documents\PowerShell
@@ -1136,6 +1289,22 @@ Get-ChildItem -Path (Join-Path $repo 'agents' 'skills') -Directory |
     }
 foreach ($name in $orcaSkills) {
     $agyLinks += @{ Target = (Join-Path $agyConfig 'skills' $name); Source = (Join-Path $orcaSkillsDir $name) }
+}
+
+# Kiro CLI (kiro-cli): the generated AGENTS.md goes to ~/.kiro/steering/ (always included for
+# the agent), and the shared skills to ~/.kiro/skills/. Same skill set as Claude Code (the repo
+# skills plus Orca's); Kiro has no built-in that collides, so nothing is excluded. The MCP
+# servers, the kiro agent and the default model are set in Install-KiroExtras, not symlinked.
+$kiroHome = Get-KiroHome
+$kiroLinks = @(
+    @{ Target = (Join-Path $kiroHome 'steering' 'AGENTS.md'); Source = (Join-Path $repo 'kiro' 'AGENTS.md') }
+)
+Get-ChildItem -Path (Join-Path $repo 'agents' 'skills') -Directory |
+    ForEach-Object {
+        $kiroLinks += @{ Target = (Join-Path $kiroHome 'skills' $_.Name); Source = $_.FullName }
+    }
+foreach ($name in $orcaSkills) {
+    $kiroLinks += @{ Target = (Join-Path $kiroHome 'skills' $name); Source = (Join-Path $orcaSkillsDir $name) }
 }
 
 $catalog = [ordered]@{
@@ -1197,6 +1366,12 @@ $catalog = [ordered]@{
         Links   = @()
         Post    = { param($repo) Install-Browse; Merge-CodexConfig $repo }
     }
+    'kiro' = @{
+        Summary = 'Kiro CLI: steering, skills, MCPs, kiro agent, default model'
+        Deps    = @('kiro-cli', 'uv')
+        Links   = $kiroLinks
+        Post    = { param($repo) Install-KiroExtras $repo }
+    }
 }
 
 # Install hints per OS, shown only for tools that are actually missing.
@@ -1212,8 +1387,8 @@ $depHints = @{
     'uv'         = @{ Windows = 'winget install astral-sh.uv';               macOS = 'brew install uv';                                    Linux = 'curl -LsSf https://astral.sh/uv/install.sh | sh' }
     'orca'       = @{ Windows = 'https://orca.dev';                          macOS = 'https://orca.dev';                                   Linux = 'https://orca.dev' }
     'eza'        = @{ Windows = 'winget install eza-community.eza';          macOS = 'brew install eza';                                   Linux = 'https://github.com/eza-community/eza/blob/main/INSTALL.md' }
+    'kiro-cli'   = @{ Windows = 'https://kiro.dev/downloads';                macOS = 'brew install kiro-cli';                              Linux = 'https://kiro.dev/downloads' }
 }
-
 $nameWidth = ($catalog.Keys | Measure-Object -Property Length -Maximum).Maximum
 
 # Arrow-key picker: ↑↓ to move, space to toggle, a for all/none, enter to confirm.
@@ -1369,6 +1544,19 @@ function Show-McpDryRun($repo) {
         $plan = Get-CodexMcpPlan $repo
         Write-McpDiff @($plan.Changes | ForEach-Object { @{ Op = $_.Op; What = $_.What } })
     }
+
+    Write-Section "Kiro CLI $($c.Dim)~/.kiro/settings/mcp.json$($c.Reset)"
+    if (-not (Get-KiroCmd)) {
+        Write-Note "kiro-cli not found, would skip the MCPs, agent and default model"
+    } else {
+        $plan = Get-KiroMcpPlan
+        if ($plan.Corrupt) {
+            Write-Note "mcp.json is not valid JSON ($($plan.Error)); would leave it untouched"
+        } else {
+            Write-McpDiff @($plan.Changes | ForEach-Object { @{ Op = $_.Op; What = $_.What } })
+        }
+        Write-Note "would set the kiro agent to the default model (Claude Sonnet 5.5), chat.defaultModel = claude-sonnet-5.5 and chat verbosity to collapsed"
+    }
     Write-Host ""
     Write-Note "dry run: nothing was written"
 }
@@ -1401,8 +1589,8 @@ if (-not $selected) {
     exit 0
 }
 
-if (('claude' -in $selected) -or ('agy' -in $selected)) {
-    Write-Section "Generated instructions $($c.Dim)agents/AGENTS.md → claude/CLAUDE.md, agy/AGENTS.md$($c.Reset)"
+if (('claude' -in $selected) -or ('agy' -in $selected) -or ('kiro' -in $selected)) {
+    Write-Section "Generated instructions $($c.Dim)agents/AGENTS.md → claude/CLAUDE.md, agy/AGENTS.md, kiro/AGENTS.md$($c.Reset)"
     Sync-AgentInstructions $false | Out-Null
 }
 
@@ -1423,7 +1611,10 @@ foreach ($name in $selected) {
 $missing = @()
 foreach ($name in $selected) {
     foreach ($dep in $catalog[$name].Deps) {
-        if ($dep -notin $missing -and -not (Get-Command $dep -ErrorAction SilentlyContinue)) {
+        # kiro-cli is not on PATH on Windows (it lives in %LOCALAPPDATA%\Kiro-Cli), so resolve it
+        # the same way the installer runs it rather than through Get-Command.
+        $present = if ($dep -eq 'kiro-cli') { [bool](Get-KiroCmd) } else { [bool](Get-Command $dep -ErrorAction SilentlyContinue) }
+        if ($dep -notin $missing -and -not $present) {
             $missing += $dep
         }
     }
@@ -1450,7 +1641,10 @@ if ('agy' -in $selected) {
 if ('codex' -in $selected) {
     $next += "run codex mcp login executor to authorize Executor"
 }
-if (('claude' -in $selected) -or ('agy' -in $selected) -or ('codex' -in $selected)) {
+if ('kiro' -in $selected) {
+    $next += "run /mcp in Kiro to authorize Executor"
+}
+if (('claude' -in $selected) -or ('agy' -in $selected) -or ('codex' -in $selected) -or ('kiro' -in $selected)) {
     $next += "authenticate NotebookLM: uvx --from notebooklm-mcp-cli nlm login"
     $next += "for the browse MCP, add the browse extension in Brave and pair it with ~\.local\bin\browse.exe pair"
 }

@@ -11,13 +11,14 @@ links each config where that system expects it.
 - `powershell/Microsoft.PowerShell_profile.ps1` — PowerShell profile (Oh My Posh init + Linux-style aliases + the purple theme applied to `$PSStyle` and PSReadLine; `touch`/`which`/`grep` are defined on Windows only, since on macOS/Linux the real binaries are on PATH and beat these stand-ins. When [eza](https://github.com/eza-community/eza) is installed it takes over the listings: `ls` is the plain grid with icons, `la` adds dotfiles, `ll` is the detailed list (size, relative date, per-file git status and the branch of any subdirectory that is a repo), `lt` is a 2-level tree and `lg` swaps the branch column for the full git status of each subrepo (seconds, not milliseconds). eza prints text rather than objects, so pipe from `gci` instead)
 - `claude/settings.json` — global Claude Code settings (model, hooks, plugins, skillOverrides), shared with Orca, which copies it into its own profiles
 - `claude/settings.wezterm.json` — the layer only WezTerm loads: the PowerShell profile runs `claude --settings` with it there, turning on the terminal mods that `settings.json` leaves off
-- `agents/AGENTS.md` — the one hand-edited source of the global agent instructions (rules shared by Claude Code and `agy`). Harness-specific lines sit between `<!-- claude -->` / `<!-- agy -->` markers, and `{{executor}}` and `{{browse}}` expand to each harness's MCP names. `install.ps1` generates `claude/CLAUDE.md` and `agy/AGENTS.md` from it, both committed and headed as generated; `./install.ps1 -Check` fails when either is stale
+- `agents/AGENTS.md` — the one hand-edited source of the global agent instructions (rules shared by Claude Code, `agy` and Kiro). Harness-specific lines sit between `<!-- claude -->` / `<!-- agy -->` / `<!-- kiro -->` markers, and `{{executor}}` and `{{browse}}` expand to each harness's MCP names. `install.ps1` generates `claude/CLAUDE.md`, `agy/AGENTS.md` and `kiro/AGENTS.md` from it, all committed and headed as generated; `./install.ps1 -Check` fails when any is stale
 - `agents/models.md` — which agent and model takes each role (bot chats, scheduled reviews, code workers, verifiers), and the rules between them
 - `claude/CLAUDE.md` — generated for Claude Code (`~/.claude/CLAUDE.md`, which Orca's Claude profiles import); don't edit it
 - `agents/skills/` — personal and vendored skills, shared by Claude Code and `agy` (see the opt-in model below)
 - `agy/settings.json` — base Antigravity CLI (`agy`) settings, merged into `~/.gemini/antigravity-cli/settings.json` instead of symlinked so machine state (`trustedWorkspaces`, `model`, `gcp`) stays intact and Orca sessions stay clean
 - `agy/settings.wezterm.json` — the `agy` layer only WezTerm loads via `--settings` (full-screen alt-screen, terminal bell notifications, terminal cursor)
 - `agy/AGENTS.md` — generated for Antigravity (`~/.gemini/config/AGENTS.md`) with `agy`'s tool names and Spanish/concise defaults; don't edit it. Skills from `agents/skills/` are linked individually into `~/.gemini/config/skills/` (leaving out opt-in `felipego-projects` and `grill-me`, which collides with `agy`'s built-in `/grill-me`), keeping Orca's junctions in `~/.gemini/skills/` untouched. Orca's own skills (`orca-cli`, `orca-computer-use`, `orchestration`, kept in `~/.agents/skills/` by Orca) are linked into both harnesses from there, not copied. Both get the same skill set; `./install.ps1 -Check` fails on any other difference. The only two are `grill-me` and `felipego-projects`, left out of `agy` because `agy` has a built-in `/grill-me` and no `skillOverrides` equivalent to keep an opt-in skill off
+- `kiro/AGENTS.md` — generated for Kiro CLI (`~/.kiro/steering/AGENTS.md`, which Kiro always includes) with Kiro's tool names and Spanish/concise defaults; don't edit it. The shared skills from `agents/skills/` plus Orca's set are linked into `~/.kiro/skills/` (same set as Claude Code; Kiro has no built-in that collides, so nothing is excluded). Orca launches Kiro with `--agent kiro`, so the `kiro` component keeps the global `kiro` agent on the house defaults (inherits the MCP set, runs the default model) and sets that default to Auto
 - `git/hooks/` — global git hooks, switched on by `./install.ps1 -Components git` (`core.hooksPath`). `commit-msg` rejects a message that credits an AI agent (a `Co-Authored-By` or similar trailer naming Claude, Anthropic, Gemini, Google AI, Copilot, Cursor, Antigravity, Codex or OpenAI, a "Generated with ..." line, an agent's noreply address, a session link). Naming an agent as a topic (`docs(claude): ...`) passes. Every other hook is a stub that hands over to the repo's own `.git/hooks`, so simple-git-hooks and lint-staged keep running. A repo that sets its own `core.hooksPath` (husky, lefthook, `.githooks`) overrides the global one, so its hooks run and the commit-msg guard does not; `git commit --no-verify` skips it as well
 - `agents/hooks/guard.py` — the PreToolUse hook that Claude Code (`hooks` in `claude/settings.json`) and `agy` (`agy/hooks.json`, merged into `~/.gemini/config/hooks.json` without touching Orca's group) both call through `~/.dotfiles-hooks`, a link to that folder. It blocks `git push --force`, `-f`, `--force-with-lease` and `+refspec` pushes to `main` or `master`, and any tool call that touches `life-os/documentos` from a working directory outside life-os. `./install.ps1 -Check` runs both guards against temp repos and the two repos with their own hooks, and fails if one stops firing or blocks a normal commit or push
 - `zed/settings.json` — Zed editor settings (theme, fonts, LSP, agent)
@@ -195,22 +196,24 @@ hand from the editor (`Ctrl+Shift+X` or the `zed: extensions` command palette).
 
 ## MCP and plugins
 
-**Rule: every agent (Claude Code, Antigravity CLI `agy`, Codex CLI) runs the same tools, and this repo is the only place they are defined.** Nothing is added by hand on the machine: an MCP server or plugin that is not here is removed the next time the installer runs. A new tool goes into `install.ps1` (and `codex/config.toml`), then onto every agent.
+**Rule: every agent (Claude Code, Antigravity CLI `agy`, Codex CLI, Kiro CLI) runs the same tools, and this repo is the only place they are defined.** Nothing is added by hand on the machine: an MCP server or plugin that is not here is removed the next time the installer runs. A new tool goes into `install.ps1` (and `codex/config.toml`), then onto every agent.
 
-Three MCP servers make up the baseline. None of them lives in the repo as a file (each agent keeps them in its own config, which isn't symlinkable); the `claude`, `agy` and `codex` components of `install.ps1` register the same three and prune the rest.
+Three MCP servers make up the baseline. None of them lives in the repo as a file (each agent keeps them in its own config, which isn't symlinkable); the `claude`, `agy`, `codex` and `kiro` components of `install.ps1` register the same three and prune the rest.
 
-| MCP server | Claude Code (`~/.claude.json`) | agy (`~/.gemini/config/mcp_config.json`) | Codex (`~/.codex/config.toml`) |
-| --- | --- | --- | --- |
-| `executor` | `https://mcp.executor.sh/mcp` | same URL | same URL |
-| `browse` | `~/.local/bin/browse.exe mcp` | same command | same command |
-| `notebooklm-mcp` | `uvx --from notebooklm-mcp-cli notebooklm-mcp` | same command, installed disabled (enable it with `/mcp`) | same command |
-| anything else | removed after one confirmation | removed after one confirmation, with its cached tools | removed |
+| MCP server | Claude Code (`~/.claude.json`) | agy (`~/.gemini/config/mcp_config.json`) | Codex (`~/.codex/config.toml`) | Kiro (`~/.kiro/settings/mcp.json`) |
+| --- | --- | --- | --- | --- |
+| `executor` | `https://mcp.executor.sh/mcp` | same URL | same URL | same URL |
+| `browse` | `~/.local/bin/browse.exe mcp` | same command | same command | same command |
+| `notebooklm-mcp` | `uvx --from notebooklm-mcp-cli notebooklm-mcp` | same command, installed disabled (enable it with `/mcp`) | same command | same command, installed disabled (enable it with `/mcp`) |
+| anything else | removed after one confirmation | removed after one confirmation, with its cached tools | removed | removed |
 
 `./install.ps1 -DryRun` prints, per agent, which servers the sync would add (`+`), replace (`~`) or remove (`-`), and changes nothing.
 
-**One Executor URL.** `https://mcp.executor.sh/mcp` is the endpoint every agent uses: the organization is picked when you authorize (`/mcp` in Claude Code and agy, `codex mcp login executor` in Codex), so the config carries no account. `https://executor.sh/<org>/mcp` also works, but it pins one organization into the URL and into a file; Codex had it, and that is what the sync replaces. `executor-sh` under `~/.gemini/antigravity-cli/mcp/` was only agy's cache of the tools of an older registration, not a server; the installer deletes caches of servers outside the set.
+**One Executor URL.** `https://mcp.executor.sh/mcp` is the endpoint every agent uses: the organization is picked when you authorize (`/mcp` in Claude Code, agy and Kiro, `codex mcp login executor` in Codex), so the config carries no account. `https://executor.sh/<org>/mcp` also works, but it pins one organization into the URL and into a file; Codex had it, and that is what the sync replaces. `executor-sh` under `~/.gemini/antigravity-cli/mcp/` was only agy's cache of the tools of an older registration, not a server; the installer deletes caches of servers outside the set.
 
 **Codex plugins.** All of Codex's bundled OpenAI plugins are off, so Codex runs only the house MCP servers, like Claude Code and agy. `browser`, `computer-use` and `unified-computer-use` (and the `node_repl` server they bring) give way to `browse` for the user's Brave and to Firecrawl through Executor for public pages; `google-calendar` and `slack` give way to Executor; `documents`, `pdf`, `spreadsheets`, `presentations`, `template-creator`, `visualize` and `codex-app-tools` have no house equivalent and are off too. `codex/config.toml` sets each as `enabled = false` on every run, so a plugin switched on by hand is switched off again. The installer also removes Codex's top-level `notify` hook, which pointed at the computer-use binary. The rest of `~/.codex/config.toml` (comments, order, trusted projects, hook state, sub-tables like `[mcp_servers.executor.tools.*]`) is kept.
+
+**Kiro.** Orca launches Kiro CLI with `--agent kiro`, so the `kiro` component maintains the global `kiro` agent (`~/.kiro/agents/kiro.json`): `includeMcpJson: true`, so it inherits the three house MCP servers from `~/.kiro/settings/mcp.json`, and `model: null`, so it runs Kiro's configured default model. Kiro cannot take `--model` from Orca, so the default is set to **Claude Sonnet 5.5** in `~/.kiro/settings/cli.json` (`chat.defaultModel = claude-sonnet-5.5`), along with a low (`collapsed`) chat verbosity for both UIs so Kiro doesn't narrate each step. The generated instructions go to `~/.kiro/steering/AGENTS.md` (Kiro always includes it) and the shared skills to `~/.kiro/skills/` (same set as Claude Code). The MCP sync writes `~/.kiro/settings/mcp.json` directly and prunes anything outside the house set. The whole `~/.kiro` root follows `$KIRO_HOME`, which `-DryRun` and the installer tests use to run against a temp HOME. The component skips cleanly when `kiro-cli` is not installed.
 
 
 - **Executor** (`mcp__executor__*`: `search`, `describe`, `call`, `execute`, `resume`, `skills`) — all external integrations (Notion, Context7, Firecrawl, Supabase, Vercel) go through this single MCP server hosted at executor.sh, which centralizes connections and supports multiple accounts per integration (2 Notion workspaces, 2 Supabase organizations, etc.); each call names its account with an `accountId`. Connections themselves are managed in the Executor dashboard, not in this repo. The first time, authorize it with `/mcp`.
@@ -257,6 +260,7 @@ altogether, which is what you want when re-running it.
 | `orca` | Orca plugins (`orca plugin install`) | same |
 | `claude` | `~/.claude/…` | same |
 | `agy` | `~/.gemini/config/…`, `~/.gemini/antigravity-cli/…` | same |
+| `kiro` | `~/.kiro/…` | same |
 
 The `powershell` target is resolved from `$PROFILE`, so it follows a Documents folder
 redirected to OneDrive instead of guessing `~/Documents`.
@@ -265,4 +269,8 @@ Picking `claude` registers the three MCP servers, installs the plugins and runs 
 cleanup; picking `agy` merges `agy/settings.json` into `~/.gemini/antigravity-cli/settings.json`,
 links `AGENTS.md`, `settings.wezterm.json` and the shared skills into `~/.gemini/config/`, and
 registers the same three MCP servers (`notebooklm-mcp` disabled by default) via `agy mcp add`.
+Picking `kiro` links `AGENTS.md` into `~/.kiro/steering/` and the shared skills into `~/.kiro/skills/`,
+registers the same three MCP servers in `~/.kiro/settings/mcp.json` (`notebooklm-mcp` disabled),
+keeps the `kiro` agent on the house defaults, sets the default model to Claude Sonnet 5.5 and
+lowers the chat verbosity.
 The other components only create symlinks (or install Orca plugins).
