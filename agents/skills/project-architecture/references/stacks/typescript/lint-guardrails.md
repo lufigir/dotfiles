@@ -69,7 +69,7 @@ A rule at `"warn"` is a rule that will be violated forever. Warnings accumulate,
 
 Set architectural rules to `"error"`. If a rule is too noisy to be an error, it is either the wrong rule or the code genuinely needs fixing; those are the only two cases, and "leave it as a warning" resolves neither.
 
-When adopting the preset in an existing repo, fix what you can in the adoption PR. Use the `DEBT` map at the top of `oxlint.config.ts` if a fix needs its own behavior change, such as deciding where to parse before removing an `as` cast. Each rule maps to exact file paths relative to the config. The final overrides exempt those files, so new files still start with the baseline rules. The map may only shrink after adoption. `check.mjs` rejects globs, missing files and empty lists, then runs Oxlint with the debt overrides disabled and flags any exemption whose rule no longer fires.
+When adopting the preset in an existing repo, fix what you can in the adoption PR. Use the `DEBT` map at the top of `oxlint.config.ts` if a fix needs its own behavior change, such as deciding where to parse before removing an `as` cast. Each rule maps to exact file paths relative to the config. The final overrides exempt those files, so new files still start with the baseline rules. The map should only shrink after adoption, but that is enforced in review, not by `check.mjs`: it rejects globs, missing files and empty lists, then runs Oxlint with the debt overrides disabled and flags any exemption whose rule no longer fires (stale entries), yet a new entry for a file that really violates the rule passes. Treat every added line in `DEBT` as a decision the reviewer has to approve.
 
 ## Boundary rules
 

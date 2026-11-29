@@ -136,8 +136,11 @@ called `data/`, then `fixtures/data/orders.policy.ts` is testing nothing, and
 - **Adopting in an existing repo?** Do not lower rules to `"warn"`. List pre-existing
   violators in `DEBT` at the top of `oxlint.config.ts` only when an immediate fix would
   change behavior. Use exact paths relative to the config with forward slashes. Each new
-  file starts with the baseline rules. `check.mjs` rejects globs and flags an exemption
-  as soon as the file stops violating the rule.
+  file starts with the baseline rules. `check.mjs` rejects globs and missing files, and
+  flags an exemption as soon as the file stops violating the rule. It cannot tell a new
+  entry from an old one: additions to `DEBT` are caught in review, so read that diff.
+- **Other registries a CLI updates (e.g. `components/dotmatrix/**`)?** Only
+  `components/ui/**` ships exempt. Add the other paths to the `files` of that override.
 
 ## Verifying that the rules bite
 

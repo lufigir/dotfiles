@@ -33,12 +33,16 @@ import { defineConfig } from "oxlint";
  * no puede tocar lógica. Arreglar siempre gana a listar: lo que se arregla sin
  * cambiar comportamiento no entra aquí.
  *
- * Dos invariantes, verificadas por `rule-tests/check.mjs`:
+ * Tres invariantes de forma, verificadas por `rule-tests/check.mjs`:
  *   - Solo archivos exactos, nunca globs (`app/foo.ts`, nunca `app/**`). Un glob
  *     eximiría archivos nuevos que nazcan dentro de esa carpeta.
- *   - La lista solo puede encoger: todo archivo nuevo nace con cada regla en
- *     `error`, y si un archivo listado deja de violar su regla (o desaparece),
- *     `check.mjs` falla para que lo saques de aquí.
+ *   - Todo archivo listado existe.
+ *   - Todo archivo listado sigue violando su regla; si deja de hacerlo, `check.mjs`
+ *     falla para que lo saques de aquí.
+ *
+ * Lo que `check.mjs` NO detecta es una entrada nueva: añadir un archivo que de verdad
+ * viola su regla pasa verde. Que la lista solo encoja se vigila en el review del PR
+ * (cualquier línea añadida a `DEBT` es una decisión que alguien tiene que aprobar).
  */
 export const DEBT: Record<string, string[]> = {};
 
@@ -270,7 +274,8 @@ export default defineConfig({
     // (lo que explicaría un comentario lo dicen un nombre, un tipo o un test; el
     // porqué de diseño va en `docs/adr/`, `AGENTS.md` o la spec). Configs, scripts y
     // código generado por CLIs (`components/ui/**`) la apagan en `overrides`. En un
-    // repo con `src/`, también puedes moverla a un override sobre `src/**`.
+    // repo con `src/`, se prefijan los globs de `overrides` (ver `README.md`); la
+    // regla en sí no cambia.
     "house/no-effect-outside-hooks": "error",
     "house/no-comments": "error",
 
@@ -486,10 +491,12 @@ export default defineConfig({
     },
 
     {
-      // Propiedad del CLI del design system (shadcn y otros registros generados,
-      // p. ej. `components/dotmatrix/**`). Editarlo significa perder el cambio en la
-      // siguiente actualización, así que queda exento de las reglas de este repo. Se
-      // envuelve, no se edita.
+      // Propiedad del CLI del design system (shadcn). Editarlo significa perder el
+      // cambio en la siguiente actualización, así que queda exento de las reglas de
+      // este repo. Se envuelve, no se edita.
+      //
+      // ADAPTAR: si el proyecto tiene otros registros que actualiza su CLI (por
+      // ejemplo `components/dotmatrix/**`), añade sus rutas a este `files`.
       //
       // Salvo tres de @shadcn/lint: un componente se estiliza a sí mismo y llama
       // a sus propias variantes, así que las reglas de quien lo USA sobran aquí,
@@ -508,13 +515,6 @@ export default defineConfig({
         complexity: "off",
         "max-lines": "off",
         "oxc/no-barrel-file": "off",
-      },
-    },
-
-    {
-      // ADAPTAR: añade aquí las rutas de otros registros que actualiza su CLI.
-      files: ["components/ui/**", "components/dotmatrix/**", "lib/dotmatrix/**"],
-      rules: {
         "house/no-comments": "off",
         "house/no-effect-outside-hooks": "off",
       },
@@ -567,10 +567,14 @@ export default defineConfig({
     {
       // Los archivos de configuración llevan los comentarios que explican cada regla.
       files: ["*.config.{ts,mts,js,mjs}"],
-      rules: {
-        "house/no-comments": "off",
-        "max-lines": "off",
-      },
+      rules: { "house/no-comments": "off" },
+    },
+
+    {
+      // Solo este config se exime del tope de líneas: es una tabla de reglas con su
+      // porqué al lado y crece con ellas. Los demás `*.config.*` siguen midiéndose.
+      files: ["oxlint.config.ts"],
+      rules: { "max-lines": "off" },
     },
 
     // Deuda heredada: una regla apagada solo en los archivos exactos que ya la
