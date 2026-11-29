@@ -1,5 +1,65 @@
-# Top-level keys install.ps1 merges into ~/.codex/config.toml (the codex component).
-# Codex writes machine state into that file (trusted projects, hook state, plugins),
-# so it is merged key by key rather than symlinked. Model per role: agents/models.md.
+# What install.ps1 merges into ~/.codex/config.toml (the codex component).
+# Codex writes machine state into that file (trusted projects, hook state), so it is
+# merged, not symlinked:
+# - top-level `key = value` lines replace the same key above the first [table];
+# - every [mcp_servers.*] table here replaces the one in config.toml, and any
+#   [mcp_servers.*] table that is not here is removed (the house MCP set, same as Claude
+#   Code and agy: executor, browse, notebooklm-mcp);
+# - every [plugins."..."] table here replaces the one in config.toml; plugins not listed
+#   are left as they are.
+# @BROWSE@ becomes the path of the browse binary. Model per role: agents/models.md.
 model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
+
+[mcp_servers.executor]
+url = "https://mcp.executor.sh/mcp"
+
+[mcp_servers.browse]
+command = '@BROWSE@'
+args = ["mcp"]
+
+[mcp_servers.notebooklm-mcp]
+command = "uvx"
+args = ["--from", "notebooklm-mcp-cli", "notebooklm-mcp"]
+
+# Bundled plugins that duplicate or go around a house tool, off:
+# browser, computer-use, unified-computer-use (and the node_repl server they bring) ->
+# `browse` for the user's Brave, Firecrawl through Executor for public pages;
+# google-calendar, slack -> Executor.
+[plugins."browser@openai-bundled"]
+enabled = false
+
+[plugins."computer-use@openai-bundled"]
+enabled = false
+
+[plugins."unified-computer-use@openai-bundled"]
+enabled = false
+
+[plugins."google-calendar@openai-curated"]
+enabled = false
+
+[plugins."slack@openai-curated"]
+enabled = false
+
+# Plugins with no house equivalent, on (the owner decides whether they stay):
+# documents, pdf, spreadsheets, presentations, template-creator, visualize, codex-app-tools.
+[plugins."documents@openai-primary-runtime"]
+enabled = true
+
+[plugins."pdf@openai-primary-runtime"]
+enabled = true
+
+[plugins."spreadsheets@openai-primary-runtime"]
+enabled = true
+
+[plugins."presentations@openai-primary-runtime"]
+enabled = true
+
+[plugins."template-creator@openai-primary-runtime"]
+enabled = true
+
+[plugins."visualize@openai-bundled"]
+enabled = true
+
+[plugins."codex-app-tools@openai-bundled"]
+enabled = true
