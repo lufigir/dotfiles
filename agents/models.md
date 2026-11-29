@@ -6,7 +6,7 @@ Decided 2026-11-27. Pick the agent and model for a worker from this table.
 |---|---|---|
 | Bot Home Chat (Nix, Gea) | claude | opus (Claude Opus 5.5), medium effort |
 | Scheduled reviews (Daily/Weekly) | claude | sonnet (Executor OAuth is stable there) |
-| Code / writing / mechanical worker (default) | antigravity | gemini-4-neon-medium; then kiro (Auto) → codex → claude sonnet |
+| Code / writing / mechanical worker (default) | antigravity | gemini-4-neon-medium; then kiro (Claude Sonnet 5.5) → codex → claude sonnet |
 | Large multi-file task | antigravity | Orchestrator (Neon) planner + Hydrogen executor, then review by risk |
 | Verify / PR review (read-only, never pushes) | claude | per [Review by risk](#review-by-risk) |
 | Hard bug / architecture | antigravity | gemini-4-carbon-high |
@@ -18,12 +18,12 @@ Decided 2026-11-27. Pick the agent and model for a worker from this table.
 
 - Neon Medium is the workhorse of the Antigravity subscription: send volume there. Use Hydrogen Low only for trivial search, Carbon High only for hard bugs and architecture.
 - Spend Claude Pro only on the bots' Home Chat (opus), scheduled reviews (sonnet) and the reviews below.
-- When Claude Pro is exhausted, reviews go to kiro with Claude Opus 5.5 (set Kiro's model to Claude Opus 5.5 for the review, then back to Auto).
+- When Claude Pro is exhausted, reviews go to kiro with Claude Opus 5.5 (set Kiro's model to Claude Opus 5.5 for the review, then back to Claude Sonnet 5.5).
 
 ## Fallback
 
 - Workers always start in antigravity, with the model from the table (Neon Medium by default). Check `agy models` if a model name is in doubt; models leaving Antigravity (see [Rules](#rules)) are never picked.
-- Code, writing and mechanical workers fall back in this order when the one above refuses for quota: **antigravity gemini-4-neon-medium → kiro (Auto) → codex → claude sonnet**. Kiro runs its configured default model (Auto); check its quota state before declaring it out (see [Kiro](#kiro)). Note the move on the item so the next worker returns to agy once the quota resets.
+- Code, writing and mechanical workers fall back in this order when the one above refuses for quota: **antigravity gemini-4-neon-medium → kiro (Claude Sonnet 5.5) → codex → claude sonnet**. Kiro runs its configured default model (Claude Sonnet 5.5); check its quota state before declaring it out (see [Kiro](#kiro)). Note the move on the item so the next worker returns to agy once the quota resets.
 - Reviews stay on claude sonnet (opus for large PRs). When Claude Pro is exhausted, reviews go to kiro with Claude Opus 5.5.
 - For other worker tasks when agy, Kiro and Claude Pro are all out of quota, fall back to OpenAI Codex (`codex`, `gpt-6.2-sol`; `gpt-6.2-astra` for hard bugs) on ChatGPT Plus. Codex is fallback-only, and the Plus trial started 2026-11-27 (renews paid around 2026-12-27 unless cancelled). Orca launches Codex with the default model from `codex/config.toml`, which `./install.ps1 -Components codex` merges into `~/.codex/config.toml`; pass `--model gpt-6.2-astra` for hard bugs.
 
@@ -49,7 +49,7 @@ For normal changes:
 
 - **Plan: Kiro Students** — 1,000 credits/month for 12 months, no overage and no rollover. The multipliers below are the Pro tier, which Students uses.
 - **Budget: ~250 credits/week.** Spread the 1,000 across the month so a single week can't drain it; what isn't spent is lost at month end, not carried over.
-- **Orca uses Kiro's configured default model (Auto).** Orca launches Kiro with `--agent kiro` and cannot pass `--model`, so the model is whatever Kiro's settings hold. The installer sets it to Auto, which on paid tiers routes to Opus-class or better. To run a review on Claude Opus 5.5, change Kiro's model for that session, then set it back to Auto.
+- **Orca uses Kiro's configured default model (Claude Sonnet 5.5).** Orca launches Kiro with `--agent kiro` and cannot pass `--model`, so the model is whatever Kiro's settings hold. The installer sets it to Claude Sonnet 5.5 (1.3x). To run a review on Claude Opus 5.5, change Kiro's model for that session, then set it back to Claude Sonnet 5.5.
 - **Check quota state before claiming Kiro is out.** The 5-hour usage limits reset on their own, so a "limit reached" seen earlier may already be clear. Confirm the current state before falling back off Kiro or declaring it exhausted.
 
 Credit multipliers (per unit of model usage; Students = Pro tier):

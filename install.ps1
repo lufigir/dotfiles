@@ -1100,8 +1100,8 @@ function Install-AgyExtras($repo) {
 }
 
 # Kiro CLI (kiro-cli): the fourth agent. Orca launches it with `--agent kiro`, and Kiro cannot
-# take --model from Orca, so the global default model (Auto) and the global MCP set are what the
-# `kiro` agent runs. Everything lives under one home (~/.kiro, or $KIRO_HOME):
+# take --model from Orca, so the global default model (Claude Sonnet 5.5) and the global MCP set
+# are what the `kiro` agent runs. Everything lives under one home (~/.kiro, or $KIRO_HOME):
 #   settings/mcp.json     the house MCP servers; the `kiro` agent has includeMcpJson:true, so it
 #                         inherits them. Written directly as JSON (a plain config file, unlike
 #                         Codex's config.toml machine state), and pruned to the house set.
@@ -1110,7 +1110,8 @@ function Install-AgyExtras($repo) {
 #                         model:null (use the default) and includeMcpJson:true.
 #   steering/AGENTS.md    the generated instructions, symlinked (always included for the agent).
 #   skills/<name>         the shared skills, symlinked; the agent loads them by default.
-#   settings/cli.json     chat.defaultModel = auto, set with `kiro-cli settings`.
+#   settings/cli.json     chat.defaultModel = claude-sonnet-5.5 and a low (collapsed) chat
+#                         verbosity, set with `kiro-cli settings`.
 
 # The mcp.json plan against the house set, same shape as the agy/Codex dry-run: what the sync
 # would add (+), replace (~) or remove (-), plus the merged JSON text.
@@ -1142,8 +1143,8 @@ function Get-KiroMcpPlan {
 }
 
 # Keeps the `kiro` agent on the house defaults: model null (so it uses the global default,
-# Auto) and includeMcpJson true (so it inherits settings/mcp.json). Creates it with the CLI
-# when missing, so its schema and upgrade fingerprint come from Kiro, not from us.
+# Claude Sonnet 5.5) and includeMcpJson true (so it inherits settings/mcp.json). Creates it
+# with the CLI when missing, so its schema and upgrade fingerprint come from Kiro, not from us.
 function Sync-KiroAgent($kiro) {
     $agentPath = Join-Path (Get-KiroHome) 'agents' 'kiro.json'
     if (-not (Test-Path $agentPath)) {
@@ -1152,11 +1153,11 @@ function Sync-KiroAgent($kiro) {
     if (-not (Test-Path $agentPath)) { Write-Fail "could not create the kiro agent"; return }
     $agent = Get-Content $agentPath -Raw | ConvertFrom-Json -AsHashtable
     $dirty = $false
-    if ($null -ne $agent.model)       { $agent.model = $null; $dirty = $true }           # uses the global default (Auto)
+    if ($null -ne $agent.model)       { $agent.model = $null; $dirty = $true }           # uses the global default (Claude Sonnet 5.5)
     if (-not $agent.includeMcpJson)   { $agent.includeMcpJson = $true; $dirty = $true }  # inherits settings/mcp.json
     if ($dirty) {
         [System.IO.File]::WriteAllText($agentPath, (($agent | ConvertTo-Json -Depth 10) + "`n"), [System.Text.UTF8Encoding]::new($false))
-        Write-Ok "kiro agent $($c.Dim)model=default (Auto), inherits the house MCPs$($c.Reset)"
+        Write-Ok "kiro agent $($c.Dim)model=default (Claude Sonnet 5.5), inherits the house MCPs$($c.Reset)"
     } else {
         Write-Ok "kiro agent $($c.Dim)already on the house defaults$($c.Reset)"
     }
@@ -1188,13 +1189,21 @@ function Install-KiroExtras($repo) {
         Write-Note "executor needs /mcp to authorize; notebooklm-mcp is added disabled"
     }
 
-    # The agent Orca launches (--agent kiro): default model (Auto), inherits the house MCPs.
+    # The agent Orca launches (--agent kiro): default model (Claude Sonnet 5.5), inherits the MCPs.
     Sync-KiroAgent $kiro
 
-    # Default model: Auto. Orca cannot pass --model, so this is the model the kiro agent uses.
-    & $kiro settings chat.defaultModel auto *> $null
-    if ($LASTEXITCODE -eq 0) { Write-Ok "default model $($c.Dim)auto$($c.Reset)" }
-    else { Write-Fail "could not set the default model to auto" }
+    # Default model: Claude Sonnet 5.5. Orca cannot pass --model, so this is the model the kiro
+    # agent uses. Low (collapsed) chat verbosity in both UIs keeps Kiro from narrating each step.
+    & $kiro settings chat.defaultModel claude-sonnet-5.5 *> $null
+    if ($LASTEXITCODE -eq 0) { Write-Ok "default model $($c.Dim)claude-sonnet-5.5$($c.Reset)" }
+    else { Write-Fail "could not set the default model to claude-sonnet-5.5" }
+    $verbOk = $true
+    foreach ($key in 'chat.verbosity.tui', 'chat.verbosity.lite') {
+        & $kiro settings $key '{"preset":"collapsed"}' *> $null
+        if ($LASTEXITCODE -ne 0) { $verbOk = $false }
+    }
+    if ($verbOk) { Write-Ok "verbosity $($c.Dim)collapsed (tui and lite)$($c.Reset)" }
+    else { Write-Fail "could not set the chat verbosity" }
 }
 
 # --- Component catalog -------------------------------------------------------
@@ -1515,7 +1524,7 @@ function Show-McpDryRun($repo) {
     } else {
         $plan = Get-KiroMcpPlan
         Write-McpDiff @($plan.Changes | ForEach-Object { @{ Op = $_.Op; What = $_.What } })
-        Write-Note "would set the kiro agent to the default model (Auto) and chat.defaultModel = auto"
+        Write-Note "would set the kiro agent to the default model (Claude Sonnet 5.5), chat.defaultModel = claude-sonnet-5.5 and chat verbosity to collapsed"
     }
     Write-Host ""
     Write-Note "dry run: nothing was written"
