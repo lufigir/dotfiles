@@ -1,4 +1,4 @@
-// incrementa el contador
+// Una carpeta de producto nueva también se revisa.
 export function next(value: number): number {
   /* devuelve el siguiente */
   return value + 1;

@@ -1,5 +1,7 @@
+import { useEffect } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 
+// CLEAN: las primitivas del CLI están exentas de `house/no-comments`.
 const buttonVariants = cva(
   "inline-flex items-center rounded-lg bg-primary text-primary-foreground",
   {
@@ -19,5 +21,6 @@ export function Button({
   size,
   ...props
 }: React.ComponentProps<"button"> & VariantProps<typeof buttonVariants>) {
-  return <button className={buttonVariants({ size, className })} {...props} />;
+  useEffect(() => {}, []); // CLEAN: las primitivas del CLI están exentas de `house/no-effect-outside-hooks`.
+  return <button type="button" className={buttonVariants({ size, className })} {...props} />;
 }

@@ -30,8 +30,8 @@ function stringOptions(options: readonly unknown[] | undefined, key: string): st
 const SERVER_ONLY_DEFAULTS = [
 	"\\.dal$",
 	"^server-only$",
-	"^@/lib/db/(?!client$)",
-	"env\\.server$",
+	"(^|/)lib/db/(?!client$)",
+	"(^|/)env/server$|env\\.server$",
 ];
 
 /** Un archivo `"use client"` no importa código que solo puede vivir en el servidor. */
@@ -247,7 +247,7 @@ const noCommentsRule = defineRule({
 		docs: { description: "Disallow comments in product code, except tool directives and SAFETY justifications." },
 		messages: {
 			comment:
-				"Product code carries no comments: say it with a name, a type or a test, which are checked. Directives, `SAFETY:` justifications and triple-slash references are allowed. `oxlint --fix` removes this one.",
+				"Use names, types or tests to explain product code. Record design rationale in docs/adr/, AGENTS.md or the spec. Directives, `SAFETY:` justifications and triple-slash references are allowed. `oxlint --fix` removes this comment.",
 		},
 		schema: [
 			{

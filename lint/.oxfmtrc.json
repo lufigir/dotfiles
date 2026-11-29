@@ -15,8 +15,19 @@
   //
   // Migrar desde una config existente: `oxfmt --migrate prettier` (o `biome`).
   "sortImports": true,
-  "sortTailwindcss": true,
+  // ADAPTAR: `stylesheet` apunta al globals.css del proyecto (con `src/`, `./src/app/globals.css`).
+  // `functions` ordena también las clases dentro de `cn()` y `cva()`, no solo en `className`.
+  "sortTailwindcss": {
+    "stylesheet": "./app/globals.css",
+    "functions": ["cn", "cva"]
+  },
 
-  // El linter no se formatea a sí mismo.
-  "ignorePatterns": ["tools/oxlint/**"]
+  "ignorePatterns": [
+    // El linter no se formatea a sí mismo.
+    "tools/oxlint/**",
+    // Tooling y skills de agentes de terceros: no son nuestros, y cada bump de oxfmt
+    // que cambia el formato de Markdown las reescribe y tumba los PRs de Dependabot.
+    ".claude/**",
+    ".agents/**"
+  ]
 }

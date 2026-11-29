@@ -26,15 +26,41 @@ import { defineConfig } from "oxlint";
  *   - `--type-aware` necesita `oxlint-tsgolint` instalado.
  */
 /**
+ * Deuda heredada al adoptar el preset en un repo existente: `regla -> archivos exactos`.
+ *
+ * Úsalo solo cuando arreglar la regla ahora cambiaría comportamiento (quitar un
+ * `typeof` o un `as` exige decidir dónde se parsea cada valor) y el PR de adopción
+ * no puede tocar lógica. Arreglar siempre gana a listar: lo que se arregla sin
+ * cambiar comportamiento no entra aquí.
+ *
+ * Dos invariantes, verificadas por `rule-tests/check.mjs`:
+ *   - Solo archivos exactos, nunca globs (`app/foo.ts`, nunca `app/**`). Un glob
+ *     eximiría archivos nuevos que nazcan dentro de esa carpeta.
+ *   - La lista solo puede encoger: todo archivo nuevo nace con cada regla en
+ *     `error`, y si un archivo listado deja de violar su regla (o desaparece),
+ *     `check.mjs` falla para que lo saques de aquí.
+ */
+export const DEBT: Record<string, string[]> = {};
+
+/**
+ * Impide escapar de una carpeta con `../` para que las reglas de frontera basadas en
+ * `@/` siempre vean el módulo destino: sin esto, `../../lib/db/admin` burla un grupo
+ * que solo cierra `@/lib/db/*`. Los imports hermanos `./` dentro de la misma carpeta
+ * siguen abiertos.
+ */
+const NO_PARENT_IMPORTS = {
+  regex: "(?:^|/)\\.\\.(?:/|$)",
+  message:
+    "Use the `@/` path alias instead of parent-relative (`../`) imports so boundary rules always see the target module. Same-folder `./` imports are fine.",
+};
+
+/**
  * La frontera entre módulos de `data/`. Un módulo puede leer de otro (su DTO, su
  * DAL, su policy): un lookup compartido como `geo.dal` o la identidad de
- * `auth.dal` es reutilización, no erosión. Lo que no puede es:
- *
- *   - Importar las `*.actions` de otro módulo. Una action es un endpoint, la
- *     puerta de entrada de su módulo; una action que llama a otra encadena dos
- *     endpoints públicos y sus dos validaciones.
- *   - Escapar con `../`. Lo que cruza módulos va por `@/data/...`, para que el
- *     acoplamiento se vea en un grep y que esta misma regla lo alcance.
+ * `auth.dal` es reutilización, no erosión. Lo que no puede es importar las
+ * `*.actions` de otro módulo: una action es un endpoint público, la puerta de
+ * entrada de su módulo; una action que llama a otra encadena dos endpoints públicos
+ * y sus dos validaciones.
  *
  * Lo que impide la dependencia mutua (`orders` usa `billing` y `billing` usa
  * `orders`) es `import/no-cycle`, no esto.
@@ -43,7 +69,7 @@ import { defineConfig } from "oxlint";
  * silencio, así que la regla parece configurada y no reporta nada.
  */
 const CROSS_MODULE = {
-  group: ["@/data/*/*.actions", "../**"],
+  group: ["@/data/*/*.actions"],
   message:
     "A module reaches another one through @/data/<module>/..., and never through its *.actions: an action is a public endpoint, the entry point of its own module. Compose in your own action instead.",
 };
@@ -153,6 +179,9 @@ export default defineConfig({
     "react/memo-dependencies": "error",
     "react/no-deriving-state-in-effects": "error",
     "react/no-unstable-nested-components": "error",
+    // ADAPTAR: si `next.config` activa `reactCompiler: true`, el compilador memoiza
+    // el `value` del provider automáticamente. Apágala (`"off"`) y quita su fila de
+    // `EXPECTED` en `rule-tests/check.mjs`.
     "react/jsx-no-constructed-context-values": "error",
     "react/no-array-index-key": "error",
     "react/button-has-type": "error",
@@ -237,8 +266,13 @@ export default defineConfig({
     "house/no-server-code-in-client": "error",
     "house/action-asserts-identity": "error",
     // `no-effect-outside-hooks`: `useEffect` solo dentro de `hooks/`, `_hooks/` o un
-    // `use-*.ts`. `no-comments` va en el override del código de producto, abajo.
+    // `use-*.ts`. `no-comments`: deniega por defecto en todo el código de producto
+    // (lo que explicaría un comentario lo dicen un nombre, un tipo o un test; el
+    // porqué de diseño va en `docs/adr/`, `AGENTS.md` o la spec). Configs, scripts y
+    // código generado por CLIs (`components/ui/**`) la apagan en `overrides`. En un
+    // repo con `src/`, también puedes moverla a un override sobre `src/**`.
     "house/no-effect-outside-hooks": "error",
+    "house/no-comments": "error",
 
     // --- Evidencia: anti-slop -------------------------------------------------
     //
@@ -353,6 +387,7 @@ export default defineConfig({
                 message:
                   "Server-side environment variables do not cross into the UI layer. Pass them down as props from a Server Component.",
               },
+              NO_PARENT_IMPORTS,
             ],
           },
         ],
@@ -375,6 +410,7 @@ export default defineConfig({
                   "Only *.dal.ts talks to the database. A DTO, a policy or an action that queries breaks the single door in.",
               },
               CROSS_MODULE,
+              NO_PARENT_IMPORTS,
             ],
           },
         ],
@@ -387,7 +423,7 @@ export default defineConfig({
       // lo que acopla módulos.
       files: ["data/**/*.dal.ts"],
       rules: {
-        "no-restricted-imports": ["error", { patterns: [CROSS_MODULE] }],
+        "no-restricted-imports": ["error", { patterns: [CROSS_MODULE, NO_PARENT_IMPORTS] }],
         // Sin el marcador, un import desde un componente cliente manda las
         // consultas y los secretos al navegador, y el build no se queja.
         "house/dal-imports-server-only": "error",
@@ -412,12 +448,12 @@ export default defineConfig({
                   "@supabase/*",
                   "next/*",
                   "server-only",
-                  "../**",
                   "!@/data/*/*.dto",
                 ],
                 message:
                   "A policy is pure: no session, no database, no effects. It may only import types from a *.dto.",
               },
+              NO_PARENT_IMPORTS,
             ],
           },
         ],
@@ -442,6 +478,7 @@ export default defineConfig({
                 message:
                   "lib/ is the bottom layer: it does not import from app/, components/ or data/. The only thing that travels upward is a *.dto type.",
               },
+              NO_PARENT_IMPORTS,
             ],
           },
         ],
@@ -449,9 +486,10 @@ export default defineConfig({
     },
 
     {
-      // Propiedad del CLI del design system (shadcn y compañía). Editarlo
-      // significa perder el cambio en la siguiente actualización, así que
-      // queda exento de las reglas de este repo. Se envuelve, no se edita.
+      // Propiedad del CLI del design system (shadcn y otros registros generados,
+      // p. ej. `components/dotmatrix/**`). Editarlo significa perder el cambio en la
+      // siguiente actualización, así que queda exento de las reglas de este repo. Se
+      // envuelve, no se edita.
       //
       // Salvo tres de @shadcn/lint: un componente se estiliza a sí mismo y llama
       // a sus propias variantes, así que las reglas de quien lo USA sobran aquí,
@@ -474,6 +512,15 @@ export default defineConfig({
     },
 
     {
+      // ADAPTAR: añade aquí las rutas de otros registros que actualiza su CLI.
+      files: ["components/ui/**", "components/dotmatrix/**", "lib/dotmatrix/**"],
+      rules: {
+        "house/no-comments": "off",
+        "house/no-effect-outside-hooks": "off",
+      },
+    },
+
+    {
       // Donde el entorno se valida y donde las herramientas leen su config. Es
       // la única puerta a `process.env`; el resto importa el objeto validado.
       files: ["lib/env*.ts", "*.config.{ts,mts,js,mjs}", "instrumentation*.ts", "scripts/**"],
@@ -488,12 +535,14 @@ export default defineConfig({
 
     {
       // Scripts de una sola ejecución: seeds, migraciones de datos, probes.
-      // Secuenciales a propósito, con su salida en consola, y fuera de los
-      // límites de tamaño: no crecen con el producto ni los lee nadie dos veces.
+      // Secuenciales a propósito, con su salida en consola, comentarios explicativos
+      // y fuera de los límites de tamaño: no crecen con el producto ni los lee nadie dos veces.
       files: ["scripts/**"],
       rules: {
         "no-console": "off",
         "no-await-in-loop": "off",
+        "house/no-comments": "off",
+        "typescript/restrict-template-expressions": "off",
         complexity: "off",
         "max-lines": "off",
         "max-params": "off",
@@ -502,11 +551,12 @@ export default defineConfig({
     },
 
     {
-      // El tamaño de un archivo de tests es su número de casos, y un helper de
-      // tabla con cinco posicionales se lee mejor que con un objeto. Los
-      // límites miden código de producto.
+      // El tamaño de un archivo de tests es su número de casos, un helper de tabla con
+      // cinco posicionales se lee mejor que con un objeto, y las filas de casos en
+      // plantillas no necesitan coerción manual. Los límites miden código de producto.
       files: ["**/*.test.*", "**/*.spec.*", "**/__tests__/**"],
       rules: {
+        "typescript/restrict-template-expressions": "off",
         complexity: "off",
         "max-lines": "off",
         "max-params": "off",
@@ -515,17 +565,25 @@ export default defineConfig({
     },
 
     {
-      // Código de producto sin comentarios: lo que explicaría un comentario lo dicen
-      // un nombre, un tipo o un test. Config, scripts y tools sí los llevan.
-      // ADAPTAR: los globs a las capas del proyecto.
-      files: ["app/**", "components/**", "data/**", "lib/**", "hooks/**"],
-      rules: { "house/no-comments": "error" },
+      // Los archivos de configuración llevan los comentarios que explican cada regla.
+      files: ["*.config.{ts,mts,js,mjs}"],
+      rules: {
+        "house/no-comments": "off",
+        "max-lines": "off",
+      },
     },
 
-    {
-      // Este archivo: largo por los comentarios que explican cada regla.
-      files: ["oxlint.config.ts"],
-      rules: { "max-lines": "off" },
-    },
+    // Deuda heredada: una regla apagada solo en los archivos exactos que ya la
+    // violaban. Va al final para que ningún override anterior la pise.
+    // `OXLINT_IGNORE_DEBT=1` la desactiva para que `rule-tests/check.mjs` verifique
+    // que cada archivo listado todavía viola su regla (invariante shrink-only).
+    ...(process.env.OXLINT_IGNORE_DEBT === "1"
+      ? []
+      : Object.entries(DEBT)
+          .filter(([, files]) => files.length > 0)
+          .map(([rule, files]) => ({
+            files,
+            rules: { [rule]: "off" as const },
+          }))),
   ],
 });

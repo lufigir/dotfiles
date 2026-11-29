@@ -107,9 +107,10 @@ with `npm install`. Under pnpm, allow that script in `pnpm-workspace.yaml`
 (`allowBuilds: { simple-git-hooks: true }`) and use `pnpm exec lint-staged`. The
 `--no-error-on-unmatched-pattern` flag is what lets a commit that only touches files
 `.oxfmtrc.json` ignores go through: without it oxfmt exits 2 on an empty target list.
-Ignore third-party agent skills (`.claude/**`, `.agents/**`) in `.oxfmtrc.json` too.
-Otherwise every oxfmt bump that changes its Markdown output reformats them, and the
-dependency PR fails CI.
+`.oxfmtrc.json` already ignores `.claude/**` and `.agents/**` so oxfmt bumps that change
+Markdown output do not reformat third-party agent skills and break dependency PRs, and
+configures `sortTailwindcss` with `stylesheet` and `functions: ["cn", "cva"]` so classes
+inside `cn()` and `cva()` are sorted too.
 
 lefthook would do this with one dependency, but 2.2.x ships without provenance, and a
 project with `trustPolicy: no-downgrade` refuses to install it.
@@ -119,7 +120,24 @@ single-app profile from `architecture.md` (`app/` → `data/` → `lib/`). Renam
 to the repo's, and **adapt the fixtures at the same time**: if the data layer is not
 called `data/`, then `fixtures/data/orders.policy.ts` is testing nothing, and
 `check.mjs` will say so. The same layer names go in `.ls-lint.yml` and in the
-`STRUCTURE` table of `check.mjs`; with a `src/` folder, every path there gains the prefix.
+`STRUCTURE` table of `check.mjs`.
+
+- **Using a `src/` root?** Prefix product `files` and `excludeFiles` globs in
+  `oxlint.config.ts`, including registry and env/logger paths. Keep `@/` import patterns.
+  Prefix the folder keys in `.ls-lint.yml` and `STRUCTURE` in `check.mjs`. Point oxfmt's
+  `stylesheet` to `./src/app/globals.css` and set `@/*` to `["./src/*"]` in the project's
+  `tsconfig.json` and the one staged by `check.mjs`. Move the product fixtures (`app`,
+  `components`, `data`, `hooks`, `lib`, `product` and the top-level `.ts` and `.tsx`
+  files) under `fixtures/src/`. Keep `fixtures/scripts/` and `fixtures/components.json`
+  at the fixture root, and set `tailwind.css` in that JSON to `src/app/globals.css`.
+- **Using React Compiler (`reactCompiler: true` in `next.config`)?** Set
+  `react/jsx-no-constructed-context-values` to `"off"` in `oxlint.config.ts` and remove
+  its row from `EXPECTED` in `check.mjs`: the compiler memoizes provider values itself.
+- **Adopting in an existing repo?** Do not lower rules to `"warn"`. List pre-existing
+  violators in `DEBT` at the top of `oxlint.config.ts` only when an immediate fix would
+  change behavior. Use exact paths relative to the config with forward slashes. Each new
+  file starts with the baseline rules. `check.mjs` rejects globs and flags an exemption
+  as soon as the file stops violating the rule.
 
 ## Verifying that the rules bite
 
@@ -150,9 +168,16 @@ including the agent, which sees a wall of pre-existing warnings and reasonably c
 its own is normal. If a rule is too noisy to be an error, it is either the wrong rule or
 the code needs fixing; there is no third case, and `warn` resolves neither.
 
-**Boundaries that deny by default.** A rule forbidding the four illegal imports you
-thought of is silent about the fifth directory added next month. So each block closes a
-whole group and reopens the few legal exceptions with `!`.
+**Boundaries that deny by default, with no `../` escape.** A rule forbidding the four
+illegal imports you thought of is silent about the fifth directory added next month, and a
+group matching only `@/` aliases lets `../../lib/db/admin` straight through. Each block
+closes a whole group, reopens the few legal exceptions with `!`, and rejects any
+`..` path segment. Use `@/` to reach the parent or another layer.
+
+**`house/no-comments` denies by default.** Enabled over all product source instead of a
+hand-picked list of layer globs, and turned off in overrides for config files, `scripts/`,
+and CLI-generated registries (`components/ui/**`, alongside `no-effect-outside-hooks`).
+Tests and scripts also turn off `typescript/restrict-template-expressions`.
 
 **Rules named, not left to a category.** `plugins` replaces oxlint's default set, so
 `unicorn` and `oxc` are listed by hand. `correctness` leaves out `react/rules-of-hooks`

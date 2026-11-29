@@ -59,13 +59,17 @@ Two things are worth knowing before you assume a rule exists:
 
 ### Type-aware rules earn their cost
 
-The type-aware pass runs rules that need the type checker, not just the syntax tree. Slower, and worth it for a few that catch bugs nothing else does. `typescript/no-floating-promises` is the one to enable first in this stack: a server action that calls the DAL without awaiting it returns a success the write never made, and `async-work.md` explains why on serverless that promise is discarded entirely rather than merely late. That failure is invisible in review and obvious to the type checker.
+The type-aware pass runs rules that need the type checker, not just the syntax tree. Slower, and worth it for a few that catch bugs nothing else does. `typescript/no-floating-promises` is the one to enable first in this stack: a server action that calls the DAL without awaiting it returns a success the write never made, and `async-work.md` explains why on serverless that promise is discarded entirely rather than merely late. That failure is invisible in review and obvious to the type checker. The test and script overrides turn off `typescript/restrict-template-expressions` so test tables and CLI output can interpolate values without manual coercion.
+
+**ADAPT for React Compiler.** When `next.config` sets `reactCompiler: true`, turn `react/jsx-no-constructed-context-values` `"off"` and remove its expected row from `check.mjs`. The compiler memoizes provider values.
 
 ### Everything set to error
 
 A rule at `"warn"` is a rule that will be violated forever. Warnings accumulate, the output becomes noise, and then nobody reads any of it — including the agent, which sees a wall of pre-existing warnings and reasonably concludes its own new one is normal.
 
 Set architectural rules to `"error"`. If a rule is too noisy to be an error, it is either the wrong rule or the code genuinely needs fixing; those are the only two cases, and "leave it as a warning" resolves neither.
+
+When adopting the preset in an existing repo, fix what you can in the adoption PR. Use the `DEBT` map at the top of `oxlint.config.ts` if a fix needs its own behavior change, such as deciding where to parse before removing an `as` cast. Each rule maps to exact file paths relative to the config. The final overrides exempt those files, so new files still start with the baseline rules. The map may only shrink after adoption. `check.mjs` rejects globs, missing files and empty lists, then runs Oxlint with the debt overrides disabled and flags any exemption whose rule no longer fires.
 
 ## Boundary rules
 
@@ -91,7 +95,9 @@ Three details decide whether this works in practice:
 
 Note that the exclusion key inside an `overrides` block is `excludeFiles`, not ESLint's `ignores`. A config carried over from ESLint fails to parse on that alone.
 
-**Between modules of the data layer there is a second boundary, and its strict form is wrong.** Forbidding one module's DAL from importing another's breaks real code: a `need.dal` resolving a neighbourhood through `geo.dal`, or a `requests.dal` reading the session through `auth.dal`, is reuse, not erosion. The preset closes something narrower: no module imports another module's `*.actions`, since an action is a public endpoint and the entry point of its own module, and nothing escapes with `../`, so every cross-module dependency is spelled with the alias and stays visible to a grep and to the rule. `import/no-cycle` is what stops two modules depending on each other.
+**Close the relative-import bypass.** A group that matches `@/lib/notion/*` misses `../../lib/notion/client`. The same gap appears when `house/no-server-code-in-client` patterns start with `^@/`. The preset rejects every `..` path segment in its boundary overrides, including bare `..` and paths starting with `./../`. Use `@/` to reach the parent or another layer. Sibling imports with `./` still work. Give `house/no-server-code-in-client` patterns that match both spellings when adding server-only modules, and put both forms in fixtures.
+
+**Between modules of the data layer there is a second boundary, and its strict form is wrong.** Forbidding one module's DAL from importing another's breaks real code: a `need.dal` resolving a neighbourhood through `geo.dal`, or a `requests.dal` reading the session through `auth.dal`, is reuse, not erosion. The preset closes something narrower: no module imports another module's `*.actions`, since an action is a public endpoint and the entry point of its own module, and parent-relative imports are forbidden so every cross-module dependency is spelled with the alias and stays visible to a grep and to the rule. `import/no-cycle` is what stops two modules depending on each other.
 
 In the monorepo profile the package graph does part of this for you: a package cannot import what it does not depend on. It does not do all of it — nothing stops a package from adding the dependency — so keep the lint rules in both profiles and let the package boundaries be the second layer.
 
@@ -161,7 +167,9 @@ Between what the framework's plugin, anti-slop and `@shadcn/lint` ship there is 
 
 The preset ships five. Three sit on the server/client boundary, where a slip costs the most and no published plugin looks. `no-server-code-in-client` rejects a `"use client"` file importing a `*.dal`, `server-only`, a database client other than the browser one, or the server env (type-only imports pass). `dal-imports-server-only` requires the marker in every `*.dal.ts`. `action-asserts-identity` rejects an exported action that never goes through identity: no `requireUser()`, no `XDAL.create()` or `XDAL.public()`, no call into a `*.dal`. Its first version demanded identity in the first statement and flagged a dozen correct actions that validated first, the order `data-layer.md` prescribes; what it reports now is the action that touches none of the three, and on its first run that was a real hole, a privileged role cookie set for anyone who posted. Other identity names go in `identity: ["^getSession$"]`.
 
-Two more come from the talk this preset follows (Lauren Tan, "All Code Is Slop"). `no-effect-outside-hooks` allows `useEffect` and `useLayoutEffect` only in `hooks/`, `_hooks/` or a `use-*.ts` file: most effects an agent writes in a component sync state that should be derived, and one that is genuinely needed gets a name and a test. `no-comments` rejects comments in product code (the layer globs), except tool directives, the `SAFETY:` justifications anti-slop requires and triple-slash references. A comment is prose the agent writes to justify what it did; a name, a type or a test says the same and is checked. `oxlint --fix` removes them and `oxfmt` closes the gaps, so an existing repo converts in one pass.
+Two more come from the talk this preset follows (Lauren Tan, "All Code Is Slop"). `no-effect-outside-hooks` allows `useEffect` and `useLayoutEffect` only in `hooks/`, `_hooks/` or a `use-*.ts` file: most effects an agent writes in a component sync state that should be derived, and one that is genuinely needed gets a name and a test.
+
+`no-comments` covers the entire product source root, including folders created after adoption. It allows tool directives, the `SAFETY:` justifications anti-slop requires and triple-slash references. Use names, types and tests to explain what code does. The diagnostic sends design rationale to `docs/adr/`, `AGENTS.md` or the spec. Config files and scripts can keep comments. The registry override exempts CLI-owned code such as `components/ui/**` from both house rules because the CLI can overwrite edits to those files. For the `src/` layout, follow the path and fixture edits in `lint/README.md`.
 
 When a convention you have had to explain twice keeps coming back, this is where it goes. Explaining a convention repeatedly is the signal that prose is not the right medium for it.
 
@@ -185,7 +193,7 @@ Two mechanics worth knowing if you touch the checker. Oxlint honours `.gitignore
 
 `oxfmt`, and it is a shorter conversation than the linter because formatting is not architecture.
 
-It replaces Prettier plus two plugins: import sorting and Tailwind class sorting are built in, and `package.json` key sorting comes on by default. The first two do **not** — they ship disabled and have to be asked for, which is the thing quietly lost by copying the config without reading it.
+Oxfmt sorts `package.json` keys by default. The preset enables import sorting and sets `sortTailwindcss.stylesheet` to the app's `globals.css`. Set `sortTailwindcss.functions` to `["cn", "cva"]` to sort classes in those calls as well as in `className`. Keep `.claude/**` and `.agents/**` in `ignorePatterns` so a formatter update leaves third-party skills alone.
 
 It is at 0.x. If it ever changes its mind about something the diff will be large, but it is only formatting: absorb it in its own commit and move on. `oxfmt --migrate prettier` converts an existing config.
 
@@ -214,8 +222,11 @@ CI is the gate, but on a free private organization repo it is not a wall: branch
 |---|---|
 | The dependency rule documented but never linted | It is a preference, and it decays silently one import at a time |
 | Boundary rules that list what is denied | Any directory added later is unconstrained by default |
+| Boundary rules matching only `@/` aliases | A relative import can reach the same module. Reject `..` path segments and test `..`, `../x`, `./..` and `./../x`. |
 | ORM import allowed anywhere the database client is allowed | The DAL boundary looks enforced and is not |
 | Architectural rules left at `"warn"` | Warnings pile up, nobody reads them, new violations look normal |
+| Debt exemptions written as globs or left after a fix | List exact files and run `check.mjs` to catch obsolete exemptions. |
+| `house/no-comments` scoped to a hand-picked list of folders | New product folders escape the rule. Enable it across the source root and exempt configs, scripts and CLI-owned registries. |
 | Trusting the rules reference over the binary | The config fails to parse, or worse, the rule silently was never there |
 | `"type": "module"` missing, `oxlint-tsgolint` missing | The config does not load and the error does not say why |
 | `ignores` copied from an ESLint override | The whole config fails to parse; the key is `excludeFiles` |
