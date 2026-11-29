@@ -5,8 +5,9 @@
 # - every [mcp_servers.*] table here replaces the one in config.toml, and any
 #   [mcp_servers.*] table that is not here is removed (the house MCP set, same as Claude
 #   Code and agy: executor, browse, notebooklm-mcp);
-# - every [plugins."..."] table here replaces the one in config.toml; plugins not listed
-#   are left as they are.
+# - every [plugins."..."] table here replaces the one in config.toml on every run, so the
+#   house state wins over hand toggles; plugins not listed are left as they are;
+# - the top-level `notify` hook is removed (it pointed at the computer-use binary).
 # @BROWSE@ becomes the path of the browse binary. Model per role: agents/models.md.
 model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
@@ -22,10 +23,11 @@ args = ["mcp"]
 command = "uvx"
 args = ["--from", "notebooklm-mcp-cli", "notebooklm-mcp"]
 
-# Bundled plugins that duplicate or go around a house tool, off:
-# browser, computer-use, unified-computer-use (and the node_repl server they bring) ->
-# `browse` for the user's Brave, Firecrawl through Executor for public pages;
-# google-calendar, slack -> Executor.
+# Every bundled plugin is off, so Codex has the same tools as Claude Code and agy: only the
+# MCP servers above. browser, computer-use, unified-computer-use (and the node_repl server
+# they bring) give way to `browse` and Firecrawl through Executor; google-calendar and slack
+# to Executor; documents, pdf, spreadsheets, presentations, template-creator, visualize and
+# codex-app-tools have no house tool and are not wanted.
 [plugins."browser@openai-bundled"]
 enabled = false
 
@@ -41,25 +43,23 @@ enabled = false
 [plugins."slack@openai-curated"]
 enabled = false
 
-# Plugins with no house equivalent, on (the owner decides whether they stay):
-# documents, pdf, spreadsheets, presentations, template-creator, visualize, codex-app-tools.
 [plugins."documents@openai-primary-runtime"]
-enabled = true
+enabled = false
 
 [plugins."pdf@openai-primary-runtime"]
-enabled = true
+enabled = false
 
 [plugins."spreadsheets@openai-primary-runtime"]
-enabled = true
+enabled = false
 
 [plugins."presentations@openai-primary-runtime"]
-enabled = true
+enabled = false
 
 [plugins."template-creator@openai-primary-runtime"]
-enabled = true
+enabled = false
 
 [plugins."visualize@openai-bundled"]
-enabled = true
+enabled = false
 
 [plugins."codex-app-tools@openai-bundled"]
-enabled = true
+enabled = false

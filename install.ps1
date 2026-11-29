@@ -846,32 +846,49 @@ function Merge-AgyHooks($repo, $targetPath) {
 }
 
 # Codex CLI writes machine state (trusted projects, hook state, plugins) into
-# ~/.codex/config.toml, so it is not symlinked. codex/config.toml is merged in:
+# ~/.codex/config.toml, so it is not symlinked. codex/config.toml is merged in, keeping the
+# order and the comments of everything it does not manage:
 # - each top-level `key = value` line replaces the same key above the first [table], or is
-#   added on top;
-# - each [mcp_servers.*] table replaces the same one, and any [mcp_servers.*] table the repo
-#   does not define is removed (the house MCP set);
-# - each [plugins."..."] table replaces the same one; other plugins are left alone.
-# A table here means the whole group: [mcp_servers.x] plus its sub-tables ([mcp_servers.x.env]).
+#   added on top; keys in $codexDropKeys are removed;
+# - each [mcp_servers.*] table replaces the same one (its sub-tables, like
+#   [mcp_servers.x.tools.y], stay), and any server the repo does not define is removed with
+#   its sub-tables (the house MCP set);
+# - each [plugins."..."] table replaces the same one, on every run, so the state set in the
+#   repo wins over whatever was toggled by hand; plugins the repo does not list are left alone.
+# Quoted keys are compared without their quotes, so [plugins.'x'] and [plugins."x"] are one.
 # With -DryRun it only prints the changes.
-function Split-TomlGroups($lines) {
-    $head = @(); $groups = [ordered]@{}; $cur = $null
+$codexDropKeys = @('notify')   # the hook pointed at the computer-use binary, which is off
+
+function Split-TomlSections($lines) {
+    $head = @(); $sections = @(); $cur = $null
+    $rx = '^\s*\[(\[?)\s*(mcp_servers|plugins)\s*\.\s*("[^"]+"|''[^'']+''|[^.\]\s]+)\s*(\.[^\]]*)?\]'
     foreach ($line in $lines) {
-        if ($line -match '^\s*\[+\s*((?:mcp_servers|plugins)\.(?:"[^"]+"|''[^'']+''|[^.\]\s]+))') {
-            $cur = $Matches[1]
-            if (-not $groups.Contains($cur)) { $groups[$cur] = @() }
-            $groups[$cur] += $line
-        } elseif ($line -match '^\s*\[') {
-            $cur = '*other'
-            if (-not $groups.Contains($cur)) { $groups[$cur] = @() }
-            $groups[$cur] += $line
+        if ($line -match '^\s*\[') {
+            $pre = @()
+            $body = if ($cur) { @($cur.Lines) } else { @($head) }
+            # Comment lines right above a header belong to it.
+            while ($body.Count -gt 0 -and $body[-1] -match '^\s*#') { $pre = @($body[-1]) + $pre; $body = @(if ($body.Count -gt 1) { $body[0..($body.Count - 2)] }) }
+            if ($cur) { $cur.Lines = $body } else { $head = $body }
+            $cur = @{ Group = $null; Main = $false; Header = $line.Trim(); Lines = @($pre) + @($line) }
+            if ($line -match $rx) {
+                $cur.Group = "$($Matches[2]).$($Matches[3].Trim('"', "'"))"
+                $cur.Main = (-not $Matches[1]) -and (-not $Matches[4])
+                $cur.Header = ($line -replace "[\s]+", ' ').Trim() -replace "'([^']+)'", '"$1"'
+            }
+            $sections += $cur
         } elseif ($null -eq $cur) {
             $head += $line
         } else {
-            $groups[$cur] += $line
+            $cur.Lines += $line
         }
     }
-    return @{ Head = $head; Groups = $groups }
+    return @{ Head = $head; Sections = $sections }
+}
+
+function Remove-TrailingBlank($lines) {
+    $l = @($lines)
+    while ($l.Count -gt 0 -and -not $l[-1].Trim()) { $l = @(if ($l.Count -gt 1) { $l[0..($l.Count - 2)] }) }
+    return $l
 }
 
 function Get-CodexMcpPlan($repo) {
@@ -879,20 +896,30 @@ function Get-CodexMcpPlan($repo) {
     $browse = if ($IsWindows) { $browseExe } else { 'browse' }
     $src = (Get-Content (Join-Path $repo 'codex' 'config.toml') -Raw).Replace('@BROWSE@', $browse) -split "`r?`n"
     $dst = if (Test-Path $target) { @(Get-Content $target) } else { @() }
-    $s = Split-TomlGroups $src
-    $d = Split-TomlGroups $dst
-    # The repo's comments describe the file, not config.toml.
-    foreach ($g in @($s.Groups.Keys)) { $s.Groups[$g] = @($s.Groups[$g] | Where-Object { $_ -notmatch '^\s*#' }) }
-    $trim = { param($l) (($l | ForEach-Object { $_.TrimEnd() }) -join "`n").Trim() }
+    $s = Split-TomlSections $src
+    $d = Split-TomlSections $dst
+    # What counts as a change: the lines without comments or blanks.
+    $norm = { param($sec) ((@($sec.Lines) | Where-Object { $_.Trim() -and $_ -notmatch '^\s*#' } | ForEach-Object { $_.Trim() }) -join "`n") }
+    $changes = @()
 
     # Top-level keys: the repo's head, merged into the target's head.
     $managed = [ordered]@{}
     foreach ($line in $s.Head) {
         if ($line -match '^\s*([A-Za-z0-9_]+)\s*=') { $managed[$Matches[1]] = $line.Trim() }
     }
-    $head = @($d.Head)
+    $head = @()
+    $skip = 0
+    foreach ($line in $d.Head) {
+        if ($skip -gt 0) { $skip += ([regex]::Matches($line, '\[').Count - [regex]::Matches($line, '\]').Count); continue }
+        $drop = $codexDropKeys | Where-Object { $line -match "^\s*$_\s*=" }
+        if ($drop) {
+            $skip = [regex]::Matches($line, '\[').Count - [regex]::Matches($line, '\]').Count
+            $changes += @{ Op = '-'; What = $drop }
+            continue
+        }
+        $head += $line
+    }
     $missing = @()
-    $changes = @()
     foreach ($key in $managed.Keys) {
         $found = $false
         for ($i = 0; $i -lt $head.Count; $i++) {
@@ -905,47 +932,63 @@ function Get-CodexMcpPlan($repo) {
     }
     $head = @($missing) + $head
 
-    # Tables: replace what the repo defines, drop the MCP servers it does not, keep the rest.
-    $out = [ordered]@{}
-    foreach ($g in $d.Groups.Keys) {
-        if ($g -eq '*other') { $out[$g] = $d.Groups[$g]; continue }
-        if ($s.Groups.Contains($g)) {
-            if ((& $trim $s.Groups[$g]) -ne (& $trim $d.Groups[$g])) { $changes += @{ Op = '~'; What = $g } }
-            $out[$g] = $s.Groups[$g]
+    # Sections, in the target's order: replace what the repo defines, drop the MCP servers it
+    # does not, keep the rest.
+    # The repo's comments describe the file, not config.toml.
+    foreach ($sec in $s.Sections) { $sec.Lines = @($sec.Lines | Where-Object { $_ -notmatch '^\s*#' }) }
+    $repoGroups = [ordered]@{}
+    foreach ($sec in $s.Sections) { if ($sec.Group) { if (-not $repoGroups.Contains($sec.Group)) { $repoGroups[$sec.Group] = @() }; $repoGroups[$sec.Group] += $sec } }
+    $seen = @{}
+    $out = @()
+    foreach ($sec in $d.Sections) {
+        $g = $sec.Group
+        if (-not $g) { $out += $sec; continue }
+        $seen[$g] = $true
+        if ($repoGroups.Contains($g)) {
+            $repoSecs = $repoGroups[$g]
+            if ($sec.Main) {
+                if ((& $norm $sec) -ne (& $norm $repoSecs[0])) { $changes += @{ Op = '~'; What = $g } }
+                # The target's own comments above the table stay.
+                $lead = @(); foreach ($l in $sec.Lines) { if ($l -match '^\s*#') { $lead += $l } else { break } }
+                $first = @{ Group = $repoSecs[0].Group; Main = $true; Header = $repoSecs[0].Header; Lines = @($lead) + @($repoSecs[0].Lines) }
+                $out += $first
+                $out += @($repoSecs | Select-Object -Skip 1)
+            } elseif ($repoSecs.Header -notcontains $sec.Header) {
+                $out += $sec   # a sub-table the repo does not define stays
+            }
         } elseif ($g -like 'mcp_servers.*') {
-            $changes += @{ Op = '-'; What = $g }
+            if ($sec.Main) { $changes += @{ Op = '-'; What = $g } }
         } else {
-            $out[$g] = $d.Groups[$g]
+            $out += $sec
         }
     }
-    foreach ($g in $s.Groups.Keys) {
-        if ($g -eq '*other' -or $d.Groups.Contains($g)) { continue }
-        $out[$g] = $s.Groups[$g]
+    foreach ($g in $repoGroups.Keys) {
+        if ($seen.ContainsKey($g)) { continue }
+        $out += $repoGroups[$g]
         $changes += @{ Op = '+'; What = $g }
     }
 
-    # Each group ends on a blank line so the tables stay apart.
+    # Each section ends on a blank line so the tables stay apart.
     $body = @()
-    foreach ($g in $out.Keys) {
-        $block = @($out[$g])
-        while ($block.Count -gt 0 -and -not $block[-1].Trim()) { $block = $block[0..($block.Count - 2)] }
-        $body += $block; $body += ''
-    }
-    $headText = @($head)
-    while ($headText.Count -gt 0 -and -not $headText[-1].Trim()) { $headText = $headText[0..($headText.Count - 2)] }
+    foreach ($sec in $out) { $body += (Remove-TrailingBlank $sec.Lines); $body += '' }
+    $headText = Remove-TrailingBlank $head
     $text = ((@($headText) + @('') + $body) -join "`n").TrimEnd() + "`n"
     return @{ Target = $target; Text = $text; Changes = $changes; Exists = (Test-Path $target) }
 }
 
 function Merge-CodexConfig($repo) {
+    $dir = Join-Path $HOME '.codex'
+    if (-not (Test-Path $dir) -and -not (Get-Command codex -ErrorAction SilentlyContinue)) {
+        Write-Warn "codex CLI not found, skipping config.toml"
+        return
+    }
     $plan = Get-CodexMcpPlan $repo
     $shown = Format-Path $plan.Target
-    $dir = Split-Path $plan.Target
-    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
     if ($plan.Changes.Count -eq 0) {
         Write-Ok "$shown $($c.Dim)already up to date$($c.Reset)"
         return
     }
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
     [System.IO.File]::WriteAllText($plan.Target, $plan.Text, [System.Text.UTF8Encoding]::new($false))
     Write-Ok "$shown $($c.Dim)merged $(($plan.Changes | ForEach-Object { $_.What }) -join ', ') (preserved local state)$($c.Reset)"
 }
@@ -1008,15 +1051,29 @@ function Install-AgyExtras($repo) {
 
     # Anything outside the house set goes, plus the tool cache agy keeps per server name
     # (a stale ~/.gemini/antigravity-cli/mcp/<name> outlives the server it described).
-    foreach ($name in @($servers.Keys | Where-Object { $_ -notin $houseMcp })) {
-        agy mcp remove $name 2>$null | Out-Null
-        Write-Ok "removed MCP $name"
-    }
+    # Like Claude's cleanup, it lists what it would delete and asks once.
+    $extraServers = @($servers.Keys | Where-Object { $_ -notin $houseMcp })
     $mcpCache = Join-Path $agyCliDir 'mcp'
-    if (Test-Path $mcpCache) {
-        foreach ($dir in Get-ChildItem $mcpCache -Directory | Where-Object { $_.Name -notin $houseMcp }) {
-            Remove-Item $dir.FullName -Recurse -Force
-            Write-Ok "removed cached tools of $($dir.Name)"
+    $extraCaches = @(if (Test-Path $mcpCache) { Get-ChildItem $mcpCache -Directory | Where-Object { $_.Name -notin $houseMcp } })
+    if (($extraServers.Count + $extraCaches.Count) -eq 0) {
+        Write-Ok "cleanup: already on the baseline"
+    } else {
+        Write-Section "agy cleanup $($c.Dim)outside the dotfiles baseline$($c.Reset)"
+        if ($extraServers) { Write-Note "MCP servers to remove"; $extraServers | ForEach-Object { Write-Host "      $($c.Red)-$($c.Reset) $_" } }
+        if ($extraCaches) { Write-Note "cached tools to delete"; $extraCaches | ForEach-Object { Write-Host "      $($c.Red)-$($c.Reset) $(Format-Path $_.FullName)" } }
+        Write-Host ""
+        $ans = Read-Host "  Proceed with cleanup? $($c.Dim)(y/N)$($c.Reset)"
+        if ($ans -notmatch '^[ysYS]') {
+            Write-Note "cleanup skipped"
+        } else {
+            foreach ($name in $extraServers) {
+                agy mcp remove $name 2>$null | Out-Null
+                if ($LASTEXITCODE -eq 0) { Write-Ok "removed MCP $name" } else { Write-Fail "could not remove MCP $name" }
+            }
+            foreach ($dir in $extraCaches) {
+                try { Remove-Item $dir.FullName -Recurse -Force -ErrorAction Stop; Write-Ok "removed cached tools of $($dir.Name)" }
+                catch { Write-Fail "could not remove cached tools of $($dir.Name): $($_.Exception.Message)" }
+            }
         }
     }
 
@@ -1293,17 +1350,25 @@ function Show-McpDryRun($repo) {
     }
 
     Write-Section "Antigravity CLI $($c.Dim)~/.gemini/config/mcp_config.json$($c.Reset)"
-    Write-McpDiff (Get-McpRows (Read-McpServers (Join-Path $agyConfig 'mcp_config.json')))
-    $mcpCache = Join-Path $agyCliDir 'mcp'
-    if (Test-Path $mcpCache) {
-        foreach ($dir in Get-ChildItem $mcpCache -Directory | Where-Object { $_.Name -notin $houseMcp }) {
-            Write-Host "      $($c.Red)-$($c.Reset) cached tools of $($dir.Name) $($c.Dim)(~/.gemini/antigravity-cli/mcp/$($dir.Name))$($c.Reset)"
+    if (-not (Get-Command agy -ErrorAction SilentlyContinue)) {
+        Write-Note "agy CLI not found, would skip the MCPs"
+    } else {
+        Write-McpDiff (Get-McpRows (Read-McpServers (Join-Path $agyConfig 'mcp_config.json')))
+        $mcpCache = Join-Path $agyCliDir 'mcp'
+        if (Test-Path $mcpCache) {
+            foreach ($dir in Get-ChildItem $mcpCache -Directory | Where-Object { $_.Name -notin $houseMcp }) {
+                Write-Host "      $($c.Red)-$($c.Reset) cached tools of $($dir.Name) $($c.Dim)(~/.gemini/antigravity-cli/mcp/$($dir.Name))$($c.Reset)"
+            }
         }
     }
 
     Write-Section "Codex CLI $($c.Dim)~/.codex/config.toml$($c.Reset)"
-    $plan = Get-CodexMcpPlan $repo
-    Write-McpDiff @($plan.Changes | ForEach-Object { @{ Op = $_.Op; What = $_.What } })
+    if (-not (Test-Path (Join-Path $HOME '.codex')) -and -not (Get-Command codex -ErrorAction SilentlyContinue)) {
+        Write-Note "codex CLI not found, would skip config.toml"
+    } else {
+        $plan = Get-CodexMcpPlan $repo
+        Write-McpDiff @($plan.Changes | ForEach-Object { @{ Op = $_.Op; What = $_.What } })
+    }
     Write-Host ""
     Write-Note "dry run: nothing was written"
 }
