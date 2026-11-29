@@ -32,12 +32,13 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -100,6 +101,8 @@ const EXPECTED = [
   ["practices.fixture.ts", "no-restricted-properties", 1],
 
   // React: lo que la categoría `correctness` no trae.
+  // ADAPTAR: si `next.config` tiene `reactCompiler: true`, quita la fila de
+  // `jsx-no-constructed-context-values` (el compilador memoiza el `value`).
   ["hooks.fixture.tsx", "rules-of-hooks", 1],
   ["hooks.fixture.tsx", "no-unstable-nested-components", 1],
   ["hooks.fixture.tsx", "no-array-index-key", 1],
@@ -133,24 +136,40 @@ const EXPECTED = [
   ["design-system.fixture.tsx", "no-unknown-classes", 1],
   ["design-system.fixture.tsx", "require-static-classes", 1],
 
-  // La frontera, y la policy que no puede tocar el framework.
-  ["boundaries.fixture.ts", "no-restricted-imports", 1],
+  // La frontera (alias + bypass por `../`), y la policy que no puede tocar el framework.
+  ["boundaries.fixture.ts", "no-restricted-imports", 5],
   ["orders.policy.ts", "no-restricted-imports", 1],
+
+  // El bypass `../` en cada bloque que lo cierra. `app/`, `components/` y el DAL ya
+  // lo prueban arriba; estas tres filas cubren los demás: `data/` sin DAL, una
+  // policy y `lib/`. Cuatro formas por bloque: `..`, `../x`, `./..` y `./../x`.
+  ["data-parent.fixture.ts", "no-restricted-imports", 4],
+  ["parent.policy.ts", "no-restricted-imports", 4],
+  ["lib-parent.fixture.ts", "no-restricted-imports", 4],
 
   // Entre módulos: las actions ajenas y el `../`, dos imports que deben caer.
   // Las líneas CLEAN prueban que leer el DAL de otro módulo sigue abierto.
   ["billing.dal.ts", "no-restricted-imports", 2],
 
-  // Casa: la frontera servidor/cliente.
+  // Casa: la frontera servidor/cliente (alias y ruta relativa `../../`).
   ["billing.dal.ts", "dal-imports-server-only", 1],
   ["billing.actions.ts", "action-asserts-identity", 1],
-  ["order-card.fixture.tsx", "no-server-code-in-client", 1],
+  ["order-card.fixture.tsx", "no-server-code-in-client", 2],
+  ["order-card.fixture.tsx", "no-restricted-imports", 1],
 
-  // Casa: un efecto vive en un hook con nombre, y el código de producto no lleva
-  // comentarios. `use-clock.ts` tiene cero: está ahí por su línea CLEAN.
+  // Casa: un efecto vive en un hook con nombre, el código de producto no lleva
+  // comentarios, y `components/ui/**` (código de registro del CLI) queda exento
+  // de ambas. Las filas con 0 existen por sus líneas CLEAN.
   ["effects.fixture.tsx", "no-effect-outside-hooks", 2],
   ["use-clock.ts", "no-effect-outside-hooks", 0],
   ["comments.fixture.ts", "no-comments", 2],
+  ["button.tsx", "no-comments", 0],
+  ["button.tsx", "no-effect-outside-hooks", 0],
+
+  ["interpolation.fixture.ts", "restrict-template-expressions", 1],
+  ["interpolation.test.ts", "restrict-template-expressions", 0],
+  ["scripts/interpolation.ts", "restrict-template-expressions", 0],
+  ["scripts/interpolation.ts", "no-comments", 0],
 ];
 
 /**
@@ -251,6 +270,7 @@ try {
 
   cpSync(join(root, "tools"), join(stage, "tools"), { recursive: true });
   cpSync(join(root, "oxlint.config.ts"), join(stage, "oxlint.config.ts"));
+  cpSync(join(root, ".oxfmtrc.json"), join(stage, ".oxfmtrc.json"));
   cpSync(join(here, "fixtures"), stage, { recursive: true });
 
   // El config `.ts` no carga sin esto, y `@/*` tiene que resolver para que las
@@ -277,12 +297,15 @@ try {
     ),
   );
 
-  const raw = runOxlint(stage);
+  const raw = runOxlint(stage, ["."], { OXLINT_IGNORE_DEBT: "1" });
   const diagnostics = parse(raw);
   const failures = [
     ...missingRules(diagnostics),
     ...noisyOnCleanLines(diagnostics),
     ...structureFailures(),
+    ...(await debtFailures(root)),
+    ...(await debtSelfTests(stage)),
+    ...formatFailures(stage),
   ];
 
   if (failures.length > 0) {
@@ -292,17 +315,17 @@ try {
       "\nDo not edit `fixtures/` to make this pass: the fixture is the specification.\n" +
         "Fix the config, the plugin, or the oxlint version.\n",
     );
-    process.exit(1);
+    process.exitCode = 1;
+  } else {
+    console.log(
+      `${EXPECTED.length} rules and ${STRUCTURE.length} structure cases bite, and what is marked CLEAN is still clean.`,
+    );
   }
-
-  console.log(
-    `${EXPECTED.length} rules and ${STRUCTURE.length} structure cases bite, and what is marked CLEAN is still clean.`,
-  );
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }
 
-function runOxlint(cwd) {
+function runOxlint(cwd, targets = ["."], extraEnv = {}) {
   // El bin de oxlint es un script de Node, así que se invoca directo en vez de por
   // `npx`: sin shell, sin resolver un `.cmd` en Windows, sin el aviso de Node sobre
   // pasar argumentos a través de un shell.
@@ -313,13 +336,150 @@ function runOxlint(cwd) {
     // errores. Lo que importa es el JSON.
     return execFileSync(
       process.execPath,
-      [bin, "--type-aware", "-c", "oxlint.config.ts", "-f", "json", "."],
-      { cwd, encoding: "utf8" },
+      [bin, "--type-aware", "-c", "oxlint.config.ts", "-f", "json", ...targets],
+      { cwd, encoding: "utf8", env: { ...process.env, ...extraEnv } },
     );
   } catch (error) {
     if (typeof error.stdout === "string" && error.stdout.length > 0) return error.stdout;
     throw error;
   }
+}
+
+/**
+ * Invariantes del mapa `DEBT` en `oxlint.config.ts`:
+ *   1. Solo archivos exactos, nunca globs (`src/foo.ts`, nunca `src/foo/**`).
+ *   2. Todo archivo listado existe en el repo y la regla no está vacía.
+ *   3. Sin entradas viejas: cada archivo listado todavía viola su regla cuando `DEBT`
+ *      se desactiva (`OXLINT_IGNORE_DEBT=1`). Si ya la cumple, falla para sacarlo.
+ *
+ * NO detecta entradas nuevas: añadir un archivo que de verdad viola su regla pasa
+ * verde. Esa parte de "solo puede encoger" la vigila el review del PR.
+ */
+async function debtFailures(directory, debt) {
+  const DEBT =
+    debt ?? (await import(pathToFileURL(join(directory, "oxlint.config.ts")).href)).DEBT;
+  const failures = [];
+  const validPairs = [];
+
+  for (const [rule, files] of Object.entries(DEBT)) {
+    if (!Array.isArray(files) || files.length === 0) {
+      failures.push(`DEBT["${rule}"]: empty list. Remove the rule key from DEBT.`);
+      continue;
+    }
+    for (const file of files) {
+      if (
+        typeof file !== "string" ||
+        /[*?[\]{}:\\]/.test(file) ||
+        /^[!/-]/.test(file) ||
+        file.split("/").some((part) => part === "" || part === "." || part === "..")
+      ) {
+        failures.push(
+          `DEBT["${rule}"]: "${file}" must be an exact path relative to the config, with forward slashes and no globs.`,
+        );
+        continue;
+      }
+      if (!statSync(join(directory, file), { throwIfNoEntry: false })?.isFile()) {
+        failures.push(`DEBT["${rule}"]: "${file}" is missing or is not a file. Remove it from DEBT.`);
+        continue;
+      }
+      validPairs.push([rule, file]);
+    }
+  }
+
+  if (validPairs.length === 0) return failures;
+
+  const targets = [...new Set(validPairs.map(([, file]) => file))];
+  const diagnostics = parse(runOxlint(directory, targets, { OXLINT_IGNORE_DEBT: "1" }));
+
+  for (const [rule, file] of validPairs) {
+    const separator = rule.lastIndexOf("/");
+    const code = separator === -1 ? null : `${rule.slice(0, separator)}(${rule.slice(separator + 1)})`;
+    const stillViolates = diagnostics.some((d) => {
+      const diagFile = relative(directory, resolve(directory, fileOf(d))).replaceAll("\\", "/");
+      return diagFile === file && (code === null ? ruleOf(d) === rule : d.code === code);
+    });
+    if (!stillViolates) {
+      failures.push(
+        `DEBT["${rule}"]: "${file}" no longer violates \`${rule}\`. Remove it from DEBT.`,
+      );
+    }
+  }
+
+  return failures;
+}
+
+/**
+ * `DEBT` ship vacío, así que `debtFailures` no tendría nada que revisar y podría
+ * dejar de morder sin que nada se pusiera rojo. Aquí se le dan mapas de prueba contra
+ * el stage (donde `practices.fixture.ts` viola `no-console` y `lib/db/client.ts` no).
+ */
+async function debtSelfTests(directory) {
+  const cases = [
+    ["a glob entry is rejected", { "no-console": ["app/**"] }, /no globs/],
+    ["a missing file is rejected", { "no-console": ["nope.ts"] }, /missing or is not a file/],
+    ["an empty list is rejected", { "no-console": [] }, /empty list/],
+    [
+      "a stale entry is rejected",
+      { "no-console": ["lib/db/client.ts"] },
+      /no longer violates/,
+    ],
+    ["a valid entry is accepted", { "no-console": ["practices.fixture.ts"] }, null],
+  ];
+
+  const failures = [];
+  for (const [name, map, expected] of cases) {
+    const got = await debtFailures(directory, map);
+    const ok = expected === null ? got.length === 0 : got.some((line) => expected.test(line));
+    if (!ok) {
+      failures.push(
+        `DEBT verifier: ${name} did not behave (got ${got.length === 0 ? "no failures" : got.join(" | ")}).`,
+      );
+    }
+  }
+  return failures;
+}
+
+/**
+ * oxfmt: el ordenado de clases de Tailwind (`className`, `cn()` y `cva()`) y el
+ * ignore de `.claude/**`. Un `.oxfmtrc.json` que pierde `functions` o `stylesheet`
+ * deja de ordenar en silencio, y uno que pierde el ignore reescribe skills ajenas.
+ */
+function formatFailures(directory) {
+  const bin = join(modules, "node_modules", "oxfmt", "bin", "oxfmt");
+  const run = (args) =>
+    spawnSync(process.execPath, [bin, ...args], { cwd: directory, encoding: "utf8" });
+  const failures = [];
+
+  mkdirSync(join(directory, ".claude"), { recursive: true });
+  writeFileSync(
+    join(directory, "unsorted.tsx"),
+    'export const A = () => <div className="p-4 flex">{cn("p-2 flex", cva("p-1 flex"))}</div>;\n',
+  );
+  writeFileSync(join(directory, ".claude", "skip.ts"), "const   x  =  1\n");
+
+  const formatted = run(["unsorted.tsx"]);
+  const text = readFileSync(join(directory, "unsorted.tsx"), "utf8");
+  if (formatted.status !== 0) {
+    failures.push(`oxfmt failed on the test file: ${formatted.stderr.trim()}`);
+  }
+  for (const sorted of ['className="flex p-4"', 'cn("flex p-2"', 'cva("flex p-1"']) {
+    if (!text.includes(sorted)) {
+      failures.push(
+        `oxfmt did not sort Tailwind classes into \`${sorted}\`. Check \`sortTailwindcss\` (\`stylesheet\` and \`functions\`) in .oxfmtrc.json.`,
+      );
+    }
+  }
+
+  // Con el ignore, el único archivo no tiene a quién formatear y oxfmt sale con 2;
+  // sin él, lo marca mal formateado y sale con 1.
+  const ignored = run(["--check", ".claude/skip.ts"]);
+  if (ignored.status !== 2) {
+    failures.push(
+      `oxfmt checked a file under .claude/ (exit ${ignored.status}). \`ignorePatterns\` in .oxfmtrc.json lost \`.claude/**\`.`,
+    );
+  }
+
+  return failures;
 }
 
 function parse(raw) {
@@ -352,6 +512,9 @@ function* missingRules(diagnostics) {
     if (hits.length < least) {
       yield `${file}: expected at least ${least} of \`${rule}\`, got ${hits.length}. The rule vanished, fell out of the config, or its plugin failed to load.`;
     }
+    if (least === 0 && hits.length > 0) {
+      yield `${file}: expected no \`${rule}\` diagnostics, got ${hits.length}. Check its override.`;
+    }
   }
 }
 
@@ -375,7 +538,7 @@ function* noisyOnCleanLines(diagnostics) {
 
       const line = index + 1;
       // El marcador CLEAN es un comentario, así que `no-comments` lo reporta en todo
-      // fixture de una capa de producto. Solo cuenta en el fixture que prueba esa regla.
+      // fixture de producto. Las exenciones se comprueban con las filas de cero.
       const hit = diagnostics.find(
         (d) =>
           fileOf(d).endsWith(file) &&
@@ -393,8 +556,9 @@ function* noisyOnCleanLines(diagnostics) {
 
 function findFixture(file) {
   const fixtures = join(here, "fixtures");
-  const match = readdirSync(fixtures, { recursive: true }).find(
-    (path) => String(path).replaceAll("\\", "/").split("/").at(-1) === file,
-  );
+  const match = readdirSync(fixtures, { recursive: true }).find((path) => {
+    const normalized = String(path).replaceAll("\\", "/");
+    return normalized === file || normalized.endsWith(`/${file}`);
+  });
   return match === undefined ? undefined : join(fixtures, String(match));
 }
