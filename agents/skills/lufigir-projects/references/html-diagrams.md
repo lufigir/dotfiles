@@ -1,6 +1,6 @@
-# HTML-block diagrams — felipego.com diagram kit
+# HTML-block diagrams — lufigir.com diagram kit
 
-felipego.com renders a Notion **HTML block** (an `embed` backed by an uploaded
+lufigir.com renders a Notion **HTML block** (an `embed` backed by an uploaded
 `.html` file) in a sandboxed iframe, and **injects the site's design-system
 tokens + the current light/dark theme live into that frame**. An HTML block
 styled with those tokens matches the portfolio and follows the theme toggle
@@ -15,7 +15,7 @@ build/preview/ship a diagram, and when Mermaid is still the better choice.
 
 ## Why a shared kit, not bespoke CSS per project
 
-"In felipego.com style" means every project's diagrams should look like **one
+"In lufigir.com style" means every project's diagrams should look like **one
 consistent system**, not each project inventing its own box-and-arrow styling.
 `assets/diagram-style.css` is that one system: a small set of classes
 (`.tier`/`.tier-lbl`/`.tier-link`, `.node`/`.ic`, the branch connectors
@@ -215,7 +215,7 @@ demonstrates something about the project; a static diagram is usually enough.
 
 3. **Preview in both themes before publishing** (this is public, live
    portfolio content — verify it, don't ship blind):
-   - Write a small preview HTML that sets the same CSS variables felipego.com
+   - Write a small preview HTML that sets the same CSS variables lufigir.com
      uses (`app/globals.css` in the site repo has the current `:root`/`.dark`
      values) on `:root`/`.dark`, includes a "toggle theme" button that flips a
      `.dark` class on `<html>`, and iframes/inlines your diagram body styled
@@ -229,7 +229,7 @@ demonstrates something about the project; a static diagram is usually enough.
      color, and the layout doesn't overflow at ~760px wide (the typical
      content column width).
 
-4. **Ship it** with `scripts/notion-html.mjs`, run **from the felipego.com
+4. **Ship it** with `scripts/notion-html.mjs`, run **from the lufigir.com
    site repo checkout** (it needs `@notionhq/client`, already a dependency
    there, and `NOTION_API_KEY` from that repo's `.env.local`):
 
@@ -285,7 +285,7 @@ Prefer Mermaid when:
 
 Otherwise, default to the HTML kit for Architecture and Request Flow — it's
 proven in production (Financial Analytics Agent project) and is what "in
-felipego.com style" now means for this skill.
+lufigir.com style" now means for this skill.
 
 ## Script reference
 
@@ -301,6 +301,6 @@ felipego.com style" now means for this skill.
 - `scripts/notion-html.mjs delete <blockId>` — remove an HTML block.
 
 All `notion-html.mjs` commands need `@notionhq/client` + `NOTION_API_KEY` —
-run them from the felipego.com site repo checkout, which has both (the script
+run them from the lufigir.com site repo checkout, which has both (the script
 auto-loads `.env.local` from the current directory if `NOTION_API_KEY` isn't
 already set).

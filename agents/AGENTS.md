@@ -30,13 +30,13 @@
 <!-- /kiro -->
 - **This machine is Windows, and Python's default stdout encoding is cp1252.** Any script that prints or writes text with accents, box-drawing characters or emoji dies with `UnicodeEncodeError` — including scripts you did not write. Run Python as `PYTHONUTF8=1 python ...`, and reach for `python` rather than `python3` (the `python3` alias resolves to the Microsoft Store stub and fails with "Python was not found").
 <!-- claude -->
-- There are personal skills in `~/.claude/skills` for recurring tasks. Check them when the task's name isn't obvious from the task itself. Some are off by default in `skillOverrides` and so don't show up in the available list; they're invoked by name (`/felipego-projects`). Others are slash-only by design (`disable-model-invocation`) and also stay out of that list — invoke them by name too: `/grill-me`.
+- There are personal skills in `~/.claude/skills` for recurring tasks. Check them when the task's name isn't obvious from the task itself. Some are off by default in `skillOverrides` and so don't show up in the available list; they're invoked by name (`/lufigir-projects`). Others are slash-only by design (`disable-model-invocation`) and also stay out of that list — invoke them by name too: `/grill-me`.
 <!-- /claude -->
 <!-- agy -->
-- Personal skills are linked in `~/.gemini/config/skills` (shared with `dotfiles/agents/skills`) and are also exposed as `/<skill-name>` slash commands. Project-specific opt-in skills (such as `felipego-projects`) stay out of the global folder and are loaded per project via `.agents/skills.json` when needed.
+- Personal skills are linked in `~/.gemini/config/skills` (shared with `dotfiles/agents/skills`) and are also exposed as `/<skill-name>` slash commands. Project-specific opt-in skills (such as `lufigir-projects`) stay out of the global folder and are loaded per project via `.agents/skills.json` when needed.
 <!-- /agy -->
 <!-- kiro -->
-- Personal skills are linked in `~/.kiro/skills` (shared with `dotfiles/agents/skills`); the `kiro` agent loads them from there. Invoke one by name when the task's name isn't obvious from the task itself; opt-in skills (such as `felipego-projects`) are in the folder too and are invoked by name.
+- Personal skills are linked in `~/.kiro/skills` (shared with `dotfiles/agents/skills`); the `kiro` agent loads them from there. Invoke one by name when the task's name isn't obvious from the task itself; opt-in skills (such as `lufigir-projects`) are in the folder too and are invoked by name.
 <!-- /kiro -->
 - **`D:\Code\life-os` is the user's private life repo** (documents, processes, notes). In a work repo shared with a team, what serves anyone on the product (code, spec, ADRs, technical research) stays in the repo; what is the user's own side of that job (their plan, invoices, execution reports, their meeting notes, a proposal not yet shared) goes to that job's process in `life-os/procesos/`, mapped in the "Repos de código" table of its README. Product research still open lives in that process; once decided, the final document moves to the repo (ADR or `docs/`, through a PR) and the process keeps only a log line pointing to it, never a copy in both. Shared repos never mention life-os.
 

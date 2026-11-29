@@ -1,4 +1,4 @@
-# Notion reference — felipego.com Projects/Proyectos
+# Notion reference — lufigir.com Projects/Proyectos
 
 Everything you need to read and write the portfolio project rows. Resolve IDs
 and schema live every time — never hardcode or remember them, they can drift
@@ -13,7 +13,7 @@ if the databases get restructured.
 
 ## Where the databases live
 
-Find the parent hub page named **"Databases"** (under the `felipego.com`
+Find the parent hub page named **"Databases"** (under the `lufigir.com`
 workspace page) with `notion-search({ query: "Databases" })`, then
 `notion-fetch` it — it holds two mirrored sets of databases, an **English**
 column and an **Español** column. The two you care about are **Projects**
@@ -67,7 +67,7 @@ Value formats for the write tools:
    properties + body.
 
 Do both languages. Keep `slug` identical across the two rows — that's the join
-key felipego.com uses.
+key lufigir.com uses.
 
 ## Page-body template
 
@@ -171,11 +171,11 @@ files in the Notion UI); don't clear them on update.
 ## HTML blocks — see references/html-diagrams.md
 
 A Notion **HTML block** is an `embed` block backed by an uploaded `.html` file.
-felipego.com renders it in a sandboxed, theme-aware iframe — this is now the
+lufigir.com renders it in a sandboxed, theme-aware iframe — this is now the
 default mechanism for Architecture/Request-Flow diagrams and any interactive
 widget (see the Diagrams section above). **`references/html-diagrams.md`** has
 the full workflow: the shared CSS kit, the three standard diagram shapes,
 authoring/preview/shipping steps, and the scripts (`scripts/wrap-diagram.mjs`,
 `scripts/notion-html.mjs`) that build and publish them — `notion-create-pages`
 / `notion-update-page` cannot create HTML blocks themselves, only those scripts
-(run from the felipego.com site repo checkout) can.
+(run from the lufigir.com site repo checkout) can.

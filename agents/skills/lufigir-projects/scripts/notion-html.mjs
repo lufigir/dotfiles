@@ -2,12 +2,12 @@
 /**
  * Create/replace/inspect Notion "HTML blocks" (embed blocks backed by an
  * uploaded .html file) — the one thing the Notion MCP write tools cannot do.
- * felipego.com renders these in a sandboxed, theme-aware iframe; see
+ * lufigir.com renders these in a sandboxed, theme-aware iframe; see
  * ../references/html-diagrams.md for the full workflow this script is part of.
  *
  * Requires @notionhq/client to be resolvable and NOTION_API_KEY to be set (or
  * present in a .env.local in the current directory) — in practice, run this
- * from the felipego.com site repo checkout, which already has both.
+ * from the lufigir.com site repo checkout, which already has both.
  *
  * Usage:
  *   node notion-html.mjs list <pageId>
@@ -49,7 +49,7 @@ loadDotEnvLocal()
 if (!process.env.NOTION_API_KEY) {
   console.error(
     "NOTION_API_KEY is not set and no .env.local was found in the current " +
-      "directory. Run this from the felipego.com site repo checkout, or set " +
+      "directory. Run this from the lufigir.com site repo checkout, or set " +
       "NOTION_API_KEY yourself.",
   )
   process.exit(1)
@@ -66,7 +66,7 @@ try {
 } catch {
   console.error(
     "@notionhq/client is not resolvable from this directory. Run this " +
-      "script from the felipego.com site repo checkout (it depends on " +
+      "script from the lufigir.com site repo checkout (it depends on " +
       "@notionhq/client already).",
   )
   process.exit(1)

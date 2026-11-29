@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Wrap a diagram body fragment (the inner HTML you author per-project) into a
- * complete, self-contained HTML document using the shared felipego.com
+ * complete, self-contained HTML document using the shared lufigir.com
  * diagram kit (../assets/diagram-style.css) — so every diagram across every
  * project looks like one consistent system, not bespoke CSS each time. Also
  * inlines the shared icon sprite (../assets/icons.svg) so bodies can just use
