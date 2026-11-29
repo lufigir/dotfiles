@@ -1114,7 +1114,10 @@ function Install-AgyExtras($repo) {
 #                         verbosity, set with `kiro-cli settings`.
 
 # The mcp.json plan against the house set, same shape as the agy/Codex dry-run: what the sync
-# would add (+), replace (~) or remove (-), plus the merged JSON text.
+# would add (+), replace (~) or remove (-), plus the merged file text. Only the mcpServers
+# entries are managed: every other top-level key the file carries is kept, and the existing
+# mcpServers (order and any extra fields on a house server) merged with the house set. A file
+# that does not parse is reported as Corrupt so the caller stops without overwriting it.
 function Get-KiroMcpPlan {
     $target = Join-Path (Get-KiroHome) 'settings' 'mcp.json'
     $browse = if ($IsWindows) { $browseExe } else { 'browse' }
@@ -1123,23 +1126,43 @@ function Get-KiroMcpPlan {
         browse           = [ordered]@{ command = $browse; args = @('mcp'); env = [ordered]@{} }
         'notebooklm-mcp' = [ordered]@{ command = 'uvx'; args = @('--from', 'notebooklm-mcp-cli', 'notebooklm-mcp'); env = [ordered]@{}; disabled = $true }
     }
-    $cur = @{}
+    # Read the file as an ordered PSCustomObject so other top-level keys and the server order
+    # survive the round-trip. A non-empty file that fails to parse is corrupt: don't touch it.
+    $root = [ordered]@{}
+    $cur = [ordered]@{}
     if (Test-Path $target) {
-        try {
-            $parsed = Get-Content $target -Raw | ConvertFrom-Json -AsHashtable
-            if ($parsed.mcpServers) { $cur = $parsed.mcpServers }
-        } catch {}
+        $raw = Get-Content $target -Raw
+        if ($raw -and $raw.Trim()) {
+            try { $parsed = $raw | ConvertFrom-Json -ErrorAction Stop }
+            catch { return @{ Target = $target; Corrupt = $true; Error = $_.Exception.Message } }
+            foreach ($p in $parsed.PSObject.Properties) {
+                if ($p.Name -eq 'mcpServers') {
+                    if ($p.Value) { foreach ($s in $p.Value.PSObject.Properties) { $cur[$s.Name] = $s.Value } }
+                } else {
+                    $root[$p.Name] = $p.Value
+                }
+            }
+        }
     }
     $changes = @()
     $norm = { param($o) ($o | ConvertTo-Json -Depth 8 -Compress) }
-    foreach ($name in $want.Keys) {
-        if (-not $cur.ContainsKey($name)) { $changes += @{ Op = '+'; What = $name } }
-        elseif ((& $norm $cur[$name]) -ne (& $norm $want[$name])) { $changes += @{ Op = '~'; What = $name } }
+    # Merge: house servers are set to the house definition; non-house servers are pruned; the
+    # order is the existing servers first (house ones updated in place), then any new house server.
+    $merged = [ordered]@{}
+    foreach ($name in $cur.Keys) {
+        if ($name -in $houseMcp) {
+            $merged[$name] = $want[$name]
+            if ((& $norm $cur[$name]) -ne (& $norm $want[$name])) { $changes += @{ Op = '~'; What = $name } }
+        } else {
+            $changes += @{ Op = '-'; What = $name }
+        }
     }
-    foreach ($name in $cur.Keys) { if ($name -notin $houseMcp) { $changes += @{ Op = '-'; What = $name } } }
-    $out = [ordered]@{ mcpServers = $want }
-    $text = ($out | ConvertTo-Json -Depth 8) + "`n"
-    return @{ Target = $target; Text = $text; Changes = $changes; Exists = (Test-Path $target) }
+    foreach ($name in $want.Keys) {
+        if (-not $merged.Contains($name)) { $merged[$name] = $want[$name]; $changes += @{ Op = '+'; What = $name } }
+    }
+    $root['mcpServers'] = $merged
+    $text = ($root | ConvertTo-Json -Depth 8) + "`n"
+    return @{ Target = $target; Text = $text; Changes = $changes; Exists = (Test-Path $target); Corrupt = $false }
 }
 
 # Keeps the `kiro` agent on the house defaults: model null (so it uses the global default,
@@ -1151,10 +1174,12 @@ function Sync-KiroAgent($kiro) {
         & $kiro agent create kiro *> $null   # opens an editor afterwards (harmless "program not found"); the file is written
     }
     if (-not (Test-Path $agentPath)) { Write-Fail "could not create the kiro agent"; return }
-    $agent = Get-Content $agentPath -Raw | ConvertFrom-Json -AsHashtable
+    # Parse as a PSCustomObject (not -AsHashtable) so the key order Kiro wrote is kept on the
+    # round-trip; only model and includeMcpJson are touched.
+    $agent = Get-Content $agentPath -Raw | ConvertFrom-Json
     $dirty = $false
-    if ($null -ne $agent.model)       { $agent.model = $null; $dirty = $true }           # uses the global default (Claude Sonnet 5.5)
-    if (-not $agent.includeMcpJson)   { $agent.includeMcpJson = $true; $dirty = $true }  # inherits settings/mcp.json
+    if ($null -ne $agent.model)     { $agent.model = $null; $dirty = $true }            # uses the global default (Claude Sonnet 5.5)
+    if (-not $agent.includeMcpJson) { $agent.includeMcpJson = $true; $dirty = $true }   # inherits settings/mcp.json
     if ($dirty) {
         [System.IO.File]::WriteAllText($agentPath, (($agent | ConvertTo-Json -Depth 10) + "`n"), [System.Text.UTF8Encoding]::new($false))
         Write-Ok "kiro agent $($c.Dim)model=default (Claude Sonnet 5.5), inherits the house MCPs$($c.Reset)"
@@ -1172,11 +1197,13 @@ function Install-KiroExtras($repo) {
     }
     Install-Browse
 
-    # settings/mcp.json: write the house set, prune the rest. A plain config file, so it is
-    # written directly (like reading it for the dry-run), not merged line by line.
+    # settings/mcp.json: merge the house set into the file, prune non-house servers, keep every
+    # other top-level key. A file that does not parse is left untouched with a clear error.
     $plan = Get-KiroMcpPlan
     $shown = Format-Path $plan.Target
-    if ($plan.Changes.Count -eq 0) {
+    if ($plan.Corrupt) {
+        Write-Fail "$shown $($c.Dim)is not valid JSON ($($plan.Error)); left untouched, fix it and re-run$($c.Reset)"
+    } elseif ($plan.Changes.Count -eq 0) {
         Write-Ok "$shown $($c.Dim)already on the house set$($c.Reset)"
     } else {
         $dir = Split-Path $plan.Target
@@ -1523,7 +1550,11 @@ function Show-McpDryRun($repo) {
         Write-Note "kiro-cli not found, would skip the MCPs, agent and default model"
     } else {
         $plan = Get-KiroMcpPlan
-        Write-McpDiff @($plan.Changes | ForEach-Object { @{ Op = $_.Op; What = $_.What } })
+        if ($plan.Corrupt) {
+            Write-Note "mcp.json is not valid JSON ($($plan.Error)); would leave it untouched"
+        } else {
+            Write-McpDiff @($plan.Changes | ForEach-Object { @{ Op = $_.Op; What = $_.What } })
+        }
         Write-Note "would set the kiro agent to the default model (Claude Sonnet 5.5), chat.defaultModel = claude-sonnet-5.5 and chat verbosity to collapsed"
     }
     Write-Host ""
