@@ -12,7 +12,7 @@
   },
   "model": "sonnet",
   "skillOverrides": {
-    "felipego-projects": "off",
+    "lufigir-projects": "off",
     "claude-in-chrome": "off"
   },
   "hooks": {

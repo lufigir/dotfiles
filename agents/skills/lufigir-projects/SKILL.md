@@ -1,16 +1,16 @@
 ---
-name: felipego-projects
+name: lufigir-projects
 description: >
-  Create or update a felipego.com project entry from a GitHub repo URL: Mintlify wiki, bilingual
+  Create or update a lufigir.com project entry from a GitHub repo URL: Mintlify wiki, bilingual
   EN/ES pages in the Notion Projects/Proyectos databases via Executor, HTML diagrams, image
-  placeholders. Use when asked to add, publish or update a felipego.com project, a portfolio item,
+  placeholders. Use when asked to add, publish or update a lufigir.com project, a portfolio item,
   or a Mintlify wiki for a repo.
 ---
 
-# felipego.com project publisher
+# lufigir.com project publisher
 
 Publish or refresh a portfolio project in the bilingual Notion databases behind
-[felipego.com](https://felipego.com). One project = two Notion rows (English +
+[lufigir.com](https://lufigir.com). One project = two Notion rows (English +
 Español) that share the same `slug`. The site renders each row's **properties**
 (title, description, tags, links, images) and its **page body** (the long
 technical write-up, illustrated with diagrams).
@@ -55,7 +55,7 @@ decorative filler.
   Also load the `browse` MCP (its `execute` and `tabs` tools) and the web-fetch
   tool. If your harness defers tools, load them with one tool-search call.
 - **Phase 5 needs a working directory.** `scripts/notion-html.mjs` requires
-  `@notionhq/client` + `NOTION_API_KEY`, which only exist in the felipego.com
+  `@notionhq/client` + `NOTION_API_KEY`, which only exist in the lufigir.com
   site repo checkout — run that script (and any local preview server) with the
   site repo as the current directory, regardless of where this skill itself is
   invoked from.
@@ -154,7 +154,7 @@ The essentials:
 
 Illustrate the Architecture and Request Flow sections (and optionally a
 "Tools/Features at a Glance" grid) with the shared **HTML-block diagram kit** —
-interactive, sandboxed, and styled purely with felipego.com's own design-system
+interactive, sandboxed, and styled purely with lufigir.com's own design-system
 CSS variables, so it matches the portfolio and follows the light/dark theme
 automatically. This is the default; native Mermaid is the lighter-weight
 fallback (see
@@ -173,7 +173,7 @@ short:
 3. **Preview it in both light and dark** with the browse MCP before
    publishing — this is live, public content.
 4. **Ship it** with `scripts/notion-html.mjs add/replace`, run from the
-   felipego.com site repo checkout (needs `@notionhq/client` +
+   lufigir.com site repo checkout (needs `@notionhq/client` +
    `NOTION_API_KEY`, which that repo already has) — once per language.
 
 This phase has side effects on live services just like Phase 4 — confirm the
@@ -192,7 +192,7 @@ automated benchmark:
   theme — in both light and dark.
 - Grep the body for the placeholder marker and read the list back to the user so
   they know exactly what's left to fill in.
-- Remind the user the change appears on felipego.com once the site revalidates.
+- Remind the user the change appears on lufigir.com once the site revalidates.
 
 ## Final checklist
 

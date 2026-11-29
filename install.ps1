@@ -56,12 +56,12 @@ $orcaCatalogPlugins = @(
     'stablyai.orca-oled-theme'
 )
 # Skills from agents/skills/ that stay out of ~/.gemini/config/skills/:
-# - felipego-projects: opt-in per project (agy has no skillOverrides to keep a global skill off)
+# - lufigir-projects: opt-in per project (agy has no skillOverrides to keep a global skill off)
 # - grill-me: collides with agy's built-in /grill-me slash command (grilling stays linked)
 # These two are the only allowed difference between the harnesses' skill sets; -Check
 # fails on any other.
 $agyExcludedSkills = @(
-    'felipego-projects'
+    'lufigir-projects'
     'grill-me'
 )
 # Orca's own skills live in ~/.agents/skills (Orca maintains them). They are linked from

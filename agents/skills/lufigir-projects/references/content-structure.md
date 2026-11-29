@@ -1,4 +1,4 @@
-# Content structure — how every felipego.com project page is organized
+# Content structure — how every lufigir.com project page is organized
 
 This is the house structure for a portfolio project write-up: what sections to
 include, in what order, and **what information each one should actually show**.
