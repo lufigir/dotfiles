@@ -7,10 +7,18 @@
 #   Code and agy: executor, browse, notebooklm-mcp);
 # - every [plugins."..."] table here replaces the one in config.toml on every run, so the
 #   house state wins over hand toggles; plugins not listed are left as they are;
+# - [tui] is merged key by key (Codex keeps its own state in that table), so only the keys
+#   listed here are set;
 # - the top-level `notify` hook is removed (it pointed at the computer-use binary).
 # @BROWSE@ becomes the path of the browse binary. Model per role: agents/models.md.
 model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
+
+# Orca types a brief into the composer and then presses Enter. With paste-burst detection on,
+# Codex can fold that Enter into the paste and leave the brief unsubmitted. The key lives
+# under [tui] since openai/codex#41976.
+[tui]
+disable_paste_burst = true
 
 [mcp_servers.executor]
 url = "https://mcp.executor.sh/mcp"

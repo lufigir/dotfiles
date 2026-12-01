@@ -69,6 +69,20 @@ Credit multipliers (per unit of model usage; Students = Pro tier):
 
 Fable models are Enterprise-only and not available on Students.
 
+## Unattended workers
+
+What each harness needs so an Orca worker runs with nobody at the keyboard. Verified on kiro-cli 3.7.1, Codex 0.172.0, agy 1.5.20 and Orca's bundled launch code.
+
+| Agent | Set by `install.ps1` | Still needs a person |
+|---|---|---|
+| Kiro | `chat.disableTrustAllConfirmation = true` removes the trust-all-tools gate (Orca launches `kiro-cli chat --tui --trust-all-tools`) | The "Trust this workspace?" prompt. A trusted parent folder does not cover its children, so each new worktree asks once. `--trust-workspace` skips it per launch |
+| Codex | `[tui] disable_paste_burst = true` in `~/.codex/config.toml`, so the Enter after a brief submits it instead of being folded into a paste | `executor` shows "Not logged in": run `codex mcp login executor` once |
+| agy | `agentMode = auto` (the default) | The "Do you trust the contents of this project?" prompt. `trustedWorkspaces` matches the exact folder, not its children (google-antigravity/antigravity-cli#1704), so adding `D:\Code` does nothing. `--settings '{"trustedWorkspaces":["<path>"]}'` trusts one launch |
+| Claude Code | `permissions.defaultMode = auto` and `skipDangerousModePermissionPrompt = true` already in `claude/settings.json` | Nothing added; not re-tested |
+
+- **Orca's launch arguments are not managed from here.** Both ways to add a flag live in `%APPDATA%\orca\orca-data.json`, which Orca rewrites while it runs, so an installer edit would be overwritten or race with it. `settings.agentDefaultArgs.kiro` (Settings > Agents > Kiro > Arguments) is the right field for `--trust-all-tools --trust-workspace`: it keeps Orca's own launch handling. `settings.agentCmdOverrides.kiro` replaces the whole `kiro-cli chat --tui` command and turns off Orca's structured chat for Kiro, so don't use it. The same field takes agy's `--settings` JSON.
+- **Executor MCP** is registered in all four harnesses by the installer (`executor` at `https://mcp.executor.sh/mcp`), so no agent lacks it. Each one still needs its own OAuth login after a fresh install (`/mcp` in Claude Code, agy and Kiro; `codex mcp login executor` in Codex), and Codex is the one not logged in today.
+- **Trade-off of the Codex key.** Orca itself passes `-c disable_paste_burst=true` only off Windows, because Codex on Windows reads console input records and relies on the burst for pastes. The key is global, so a multi-line paste by hand into Codex on Windows may submit at its first newline. If that bites, remove the key; Orca retries the Enter after 1.2 s on its own.
 ## Rules
 
 - One worker per task; whether its change gets a separate read-only reviewer follows [Review by risk](#review-by-risk). A worker never reviews its own work, and the reviewer is a different agent from the author (not just a different model): Gemini and Kiro write, Claude verifies, and Codex verifies when Claude Pro is out.

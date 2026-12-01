@@ -2,10 +2,10 @@
 
 - Pick the agent and model for a worker from `D:\Code\dotfiles\agents\models.md`.
 <!-- agy -->
-- Respond in Spanish (`Español`) by default unless the user writes in another language, and keep responses concise.
+- Respond in Spanish (`Español`) by default unless the user writes in another language.
 <!-- /agy -->
 <!-- kiro -->
-- Respond in Spanish (`Español`) by default unless the user writes in another language, and keep responses concise.
+- Respond in Spanish (`Español`) by default unless the user writes in another language.
 <!-- /kiro -->
 <!-- claude -->
 - Don't add attribution lines to git commit messages or PR descriptions: no `Co-Authored-By: Claude ...`, no `Claude-Session: ...` and no session link.
@@ -59,8 +59,8 @@
 <!-- /agy -->
 <!-- kiro -->
 - **Ask when a non-trivial decision is ambiguous**, not silently assuming. When dispatched as an Orca worker, questions go through `orca orchestration ask`; the coordinator cannot see a local question prompt. Outside Orca, ask in prose: state the decision, list the candidates with the trade-off of each (recommendation first), and say which part of the answer is open.
-- **Keep reports short. Lead with the result.** Don't narrate each step or echo what you just ran; report only what changed and what needs a decision.
 <!-- /kiro -->
+- **Keep answers short: 3 lines at most, unless the user asks for detail.** Lead with the result. Never narrate your steps or echo the commands you just ran. A worker's report holds only the result, the links and what needs a decision.
 - **Prose a person will read** (docs, READMEs, skills, reports, PR and commit bodies, messages, university deliverables), in Spanish or English, goes through the `humanize` skill before it ships.
 - **When the user asks to clear the session** (or for a prompt to continue in a new one), first decide whether anything must survive. A next task unrelated to this one: tell them to run `/clear` with no prompt, since the repo, `AGENTS.md`, commits and memory already carry what matters. The same task continuing, or work moving to another repo, account or harness: give a continuation prompt of at most 15 lines that points at files, commits, branches and docs by path instead of copying their content, and names the next step and how to verify it. Write it right away: after the prompt cache expires, the turn rereads the whole conversation at full price.<!-- claude --> A path to abandon is `Esc Esc` (rewind), cheaper than `/compact`.<!-- /claude -->
 - Surgical changes: only touch what the task asks for; don't "improve" adjacent code or delete unrelated dead code (mention it instead).
