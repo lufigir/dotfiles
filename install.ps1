@@ -874,6 +874,8 @@ function Merge-AgyHooks($repo, $targetPath) {
 #   its sub-tables (the house MCP set);
 # - each [plugins."..."] table replaces the same one, on every run, so the state set in the
 #   repo wins over whatever was toggled by hand; plugins the repo does not list are left alone.
+# - [tui] is merged key by key: Codex keeps its own state in that table (screen_reader_detection_done,
+#   the model notices), so only the keys the repo lists are set and the others stay.
 # Quoted keys are compared without their quotes, so [plugins.'x'] and [plugins."x"] are one.
 # With -DryRun it only prints the changes.
 $codexDropKeys = @('notify')   # the hook pointed at the computer-use binary, which is off
@@ -893,6 +895,8 @@ function Split-TomlSections($lines) {
                 $cur.Group = "$($Matches[2]).$($Matches[3].Trim('"', "'"))"
                 $cur.Main = (-not $Matches[1]) -and (-not $Matches[4])
                 $cur.Header = ($line -replace "[\s]+", ' ').Trim() -replace "'([^']+)'", '"$1"'
+            } elseif ($line -match '^\s*\[\s*tui\s*\]\s*(#.*)?$') {
+                $cur.Group = 'tui'; $cur.Main = $true; $cur.Header = '[tui]'
             }
             $sections += $cur
         } elseif ($null -eq $cur) {
@@ -965,7 +969,24 @@ function Get-CodexMcpPlan($repo) {
         $seen[$g] = $true
         if ($repoGroups.Contains($g)) {
             $repoSecs = $repoGroups[$g]
-            if ($sec.Main) {
+            if ($g -eq 'tui') {
+                # Only the repo's keys are set; the rest of the table is Codex's own state.
+                $lines = @($sec.Lines)
+                foreach ($kv in $repoSecs[0].Lines) {
+                    if ($kv -notmatch '^\s*([A-Za-z0-9_]+)\s*=') { continue }
+                    $key = $Matches[1]
+                    $at = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match "^\s*$key\s*=" })
+                    if ($at.Count -eq 0) {
+                        $hdr = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match '^\s*\[' })[0]
+                        $lines = @($lines[0..$hdr]) + @($kv.Trim()) + @(if ($hdr -lt $lines.Count - 1) { $lines[($hdr + 1)..($lines.Count - 1)] })
+                        $changes += @{ Op = '+'; What = "tui.$key" }
+                    } elseif ($lines[$at[0]].Trim() -ne $kv.Trim()) {
+                        $lines[$at[0]] = $kv.Trim()
+                        $changes += @{ Op = '~'; What = "tui.$key" }
+                    }
+                }
+                $out += @{ Group = 'tui'; Main = $true; Header = '[tui]'; Lines = $lines }
+            } elseif ($sec.Main) {
                 if ((& $norm $sec) -ne (& $norm $repoSecs[0])) { $changes += @{ Op = '~'; What = $g } }
                 # The target's own comments above the table stay.
                 $lead = @(); foreach ($l in $sec.Lines) { if ($l -match '^\s*#') { $lead += $l } else { break } }
@@ -1111,7 +1132,9 @@ function Install-AgyExtras($repo) {
 #   steering/AGENTS.md    the generated instructions, symlinked (always included for the agent).
 #   skills/<name>         the shared skills, symlinked; the agent loads them by default.
 #   settings/cli.json     chat.defaultModel = claude-sonnet-5.5 and a low (collapsed) chat
-#                         verbosity, set with `kiro-cli settings`.
+#                         verbosity plus chat.disableTrustAllConfirmation = true (Orca launches with
+#                         --trust-all-tools; this drops the confirmation gate on every start), set with
+#                         `kiro-cli settings`.
 
 # The mcp.json plan against the house set, same shape as the agy/Codex dry-run: what the sync
 # would add (+), replace (~) or remove (-), plus the merged file text. Only the mcpServers
@@ -1231,6 +1254,10 @@ function Install-KiroExtras($repo) {
     }
     if ($verbOk) { Write-Ok "verbosity $($c.Dim)collapsed (tui and lite)$($c.Reset)" }
     else { Write-Fail "could not set the chat verbosity" }
+    # A worker launched by Orca has nobody to answer the trust-all-tools gate.
+    & $kiro settings chat.disableTrustAllConfirmation true *> $null
+    if ($LASTEXITCODE -eq 0) { Write-Ok "trust-all confirmation $($c.Dim)off$($c.Reset)" }
+    else { Write-Fail "could not set chat.disableTrustAllConfirmation" }
 }
 
 # --- Component catalog -------------------------------------------------------
@@ -1555,7 +1582,7 @@ function Show-McpDryRun($repo) {
         } else {
             Write-McpDiff @($plan.Changes | ForEach-Object { @{ Op = $_.Op; What = $_.What } })
         }
-        Write-Note "would set the kiro agent to the default model (Claude Sonnet 5.5), chat.defaultModel = claude-sonnet-5.5 and chat verbosity to collapsed"
+        Write-Note "would set the kiro agent to the default model (Claude Sonnet 5.5), chat.defaultModel = claude-sonnet-5.5, chat verbosity to collapsed and chat.disableTrustAllConfirmation to true"
     }
     Write-Host ""
     Write-Note "dry run: nothing was written"
