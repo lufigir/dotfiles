@@ -194,6 +194,26 @@ symlinked (Zed has no CLI or declarative file to install them);
 `zed/extensions.md` is just a manual reference list for installing them by
 hand from the editor (`Ctrl+Shift+X` or the `zed: extensions` command palette).
 
+## Disk cleanup
+
+`powershell/clean-disk.ps1` (PowerShell 7, Windows) frees space on the C: drive without touching
+anything that holds state. It prints what each step would free and the top 15 folders under the
+user profile, `%LOCALAPPDATA%` and `%APPDATA%`.
+
+```powershell
+pwsh -File powershell/clean-disk.ps1                       # dry run, changes nothing
+pwsh -File powershell/clean-disk.ps1 -Apply                # does it
+pwsh -File powershell/clean-disk.ps1 -Apply -CompactVhdx   # also compacts Docker/WSL disks
+```
+
+`-Drive D` targets another drive. Steps: `%TEMP%` entries older than 7 days, package caches through
+their own CLIs (pnpm, npm, pip, uv, yarn), Docker build cache and dangling images (never volumes,
+containers or tagged images), `git worktree prune` in every repo under `D:\Code`, and orphan folders
+under `C:\dev\worktrees` and `D:\Code\worktrees` (deleted only with `-Apply` and only without a `.git`).
+Build leftovers (`node_modules`, `.next`, `.turbo`) in worktrees are reported, never deleted.
+`-CompactVhdx` needs an elevated shell and no running containers; it stops Docker Desktop and WSL
+and leaves them stopped.
+
 ## MCP and plugins
 
 **Rule: every agent (Claude Code, Antigravity CLI `agy`, Codex CLI, Kiro CLI) runs the same tools, and this repo is the only place they are defined.** Nothing is added by hand on the machine: an MCP server or plugin that is not here is removed the next time the installer runs. A new tool goes into `install.ps1` (and `codex/config.toml`), then onto every agent.
